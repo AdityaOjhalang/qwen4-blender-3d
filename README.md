@@ -46,7 +46,7 @@ Rules that changed on the way:
 | 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
 | 1.3a Six robot materials | Pass after 2 fixes | 3 | 94 | 97 of 97 |
 | 1.3b Glowing lamp material | **Failed** after 2 fixes, too dim at the asked strength | 3 | with 1.3a | judged by render |
-| 1.4 Robot model | running | | | |
+| 1.4 Robot model | try 1 failed, fix running | 1 | 20 | 276 of 277 |
 | 1.2b, 1.5 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -67,6 +67,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 
 *Materials after 2 fixes: worn paint edges and diagonal stripes. The turquoise box should look like a lamp, and does not.*
 
+![First robot, front and back](docs/05-robot-try1.png)
+
+*Robot, try 1, seed 0: 119 parts, 25,428 triangles, all from code. Good character and colours. The chest, hips and shins are still simple shapes. Scene and lighting by the judge.*
+
 ## What it did well
 
 **It worked out hard maths without help.** Blender's own unwrap tool failed on a long spiral pipe. By its own report, Qwen4 measured this and dropped the tool. It then wrote its own method, which unrolls a surface face by face. Each new face is turned and scaled so that the shared edge fits exactly ([uv.py](blender-studio/studio/uv.py)):
@@ -85,6 +89,14 @@ sa = (dy * ex - dx * ey) / denom
 **Its own tests cover the easy cases (seen three times).** Three times it reported "all tests passed" while a real bug was left. It tested closed pipes only on flat loops, and a pipe closed along a 3D knot was torn at the joint. It then tested straight pipes, spirals and some double bends, and a pipe with a single bend had up to 23 percent of its UV area used twice. Its test for patterns sliding on a bent part allowed a difference larger than the bug.
 
 **It looks at the whole instead of the local case (seen once).** Paint wear was scaled by the sharpest edge anywhere in the mesh, so adding one panel to a box took the bare metal on its edges from 28 to 1 percent.
+
+**It can meet a rule in a harmful way (seen once).** The robot builder must leave no stray objects behind. It did that by deleting every object and mesh in the open scene first:
+
+```python
+# start from a clean scene so no stray objects or meshes remain
+for ob in list(bpy.data.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+```
 
 **It holds on to a failing idea (seen once).** In one session it spent most of 60 minutes on a hand-written conformal solver whose result kept folding over itself. The clock stopped it.
 
