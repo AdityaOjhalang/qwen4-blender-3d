@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 8 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 9 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only three of eight accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only three of nine accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
@@ -50,12 +50,13 @@ Rules that changed on the way:
 | 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
-| 1.7 Island terrain, rocks, water | fix 1 stopped by the clock, continued | 1 | 105 | 117 of 120 |
-| 1.8 to 1.11 | not started | | | |
+| 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
+| 1.8a Trees and plants | running | | | |
+| 1.8b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 3 | 5 | 1 |
+| 3 | 6 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -94,6 +95,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![Eight moments of the wave](docs/11-wave.png)
 
 *Wave, try 1, passes all checks. Rendered by Qwen4's own script.*
+
+![Accepted island](docs/16-island-final.png)
+
+*The accepted island, seed 0, Qwen4's own render. The rock is solid now, the waterfall is still weak. [Seed 1](docs/17-island-seed1.png) has another coast.*
 
 ![First island](docs/13-island-try1.png)
 
@@ -148,7 +153,7 @@ def _sub(a, b):
 - Some mistakes were the judge's, and are not counted against Qwen4:
   - The first task was far too big.
   - The first brief was vague about UV maps. Qwen4 gave every face its own island, which the brief allowed.
-  - Three hidden checks were too narrow, for rounded corners, bevelled panels and star shapes. They were corrected after a result was seen, because the checks were wrong.
+  - Some hidden checks were too narrow, for example for rounded corners, bevelled panels, star shapes, and the width of the island. They were corrected after a result was seen, because the checks were wrong.
   - Five checks for the mesh checker were plainly wrong (parts meant to overlap were 15 cm apart, and a triangle count was off). Qwen4's answers were right.
 - Measured: check counts, minutes, line counts. Opinion: code style, and later the looks of the renders.
 

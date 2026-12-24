@@ -241,19 +241,35 @@ class _Plan:
         self.t_shore = self._find_t_shore()
         self.stream_drop = rng.uniform(0.38, 0.50)
         self.fall_drop = rng.uniform(2.8, 3.8)
-        # waterfall shape: ragged strands and a small wave across the width
+        # waterfall shape: a fan that widens as it falls, waves across the
+        # width, and 2 or 3 strands of different length whose lobes make
+        # the lower end ragged
+        n_str = rng.randint(2, 3)
+        strands = []
+        for i in range(n_str):
+            strands.append((rng.uniform(-0.62, 0.62),      # centre across
+                            rng.uniform(0.34, 0.55),       # lobe width
+                            rng.uniform(0.45, 1.0)))       # relative length
         self.fall = {'ph': [rng.uniform(0.0, 2.0 * math.pi) for _ in range(3)],
-                     'extra': rng.uniform(0.35, 0.55)}
+                     'extra': rng.uniform(0.5, 0.8),
+                     'strands': strands}
         # ---- underside: a thick cliff under the grass, then stepped rock
         # ledges, then a few hanging rock points of clearly different length
         self.cliffs = [rng.uniform(1.05, 1.28) for _ in range(N_COL)]
         self.jit = [rng.uniform(-1.0, 1.0) for _ in range(N_COL)]
         self.jit2 = [rng.uniform(-1.0, 1.0) for _ in range(N_COL)]
+        # each ledge level: drop, shelf depth, an angular wave (frequency,
+        # amplitude, phase) that tilts the step differently on every side,
+        # and per-column noise so no two columns take the same step
         self.ledge = []
         for _ in range(N_LEDGE):
-            self.ledge.append((rng.uniform(0.40, 0.55),   # drop per step
-                               rng.uniform(0.30, 0.60),   # shelf depth
+            self.ledge.append((rng.uniform(0.34, 0.58),   # drop per step
+                               rng.uniform(0.22, 0.62),   # shelf depth
+                               rng.randint(2, 4),         # wave frequency
+                               rng.uniform(0.05, 0.14),   # wave amplitude
                                rng.uniform(0.0, 2.0 * math.pi)))
+        self.ljit = [[rng.uniform(-1.0, 1.0) for _ in range(N_COL)]
+                     for _ in range(2 * N_LEDGE)]
         self.tips = []
         n_tips = rng.randint(3, 5)
         for i in range(n_tips):
@@ -263,9 +279,9 @@ class _Plan:
                  + rng.uniform(-0.45, 0.45) * (2.0 * math.pi / n_tips))
             self.tips.append({
                 'a': a,
-                'width': rng.uniform(0.85, 1.15),
+                'width': rng.uniform(0.70, 1.05),
                 'extra': rng.uniform(4.2, 5.2) if i == 0
-                         else rng.uniform(0.7, 1.9),
+                         else rng.uniform(1.6, 3.2),
             })
         self.tip_decay = [1.0, 0.65, 0.40]
         self.under_ph = [rng.uniform(0.0, 2.0 * math.pi) for _ in range(2)]
@@ -357,11 +373,16 @@ class _Plan:
             bed = self._bed_v(t)
             # the cut starts a little below the shore circle, so the ground
             # around the pond stays at its level and the water disc border
-            # never hangs over a carved hole
+            # never hangs over a carved hole.  The path curves, so a point
+            # on the disc border can sit far along the path yet only a
+            # little outside the pond: the cut is gated by the real
+            # distance from the pond centre, which makes "no ground below
+            # the water inside the basin" true for every seed
             vfade = _smoothstep((t - self.t_shore - 0.10) / 0.15)
-            phi = math.exp(-(u / 1.5) ** 2)
-            g = h - (h - bed) * phi * vfade
-            fade_r = _smoothstep((t - self.t_shore - 0.10) / 0.25)
+            gate = _smoothstep((d - (rp + 0.18)) / 0.6)
+            phi = math.exp(-(u / 1.5) ** 2) * vfade * gate
+            g = h - (h - bed) * phi
+            fade_r = _smoothstep((t - self.t_shore - 0.10) / 0.25) * gate
             g -= 0.05 * math.exp(-(u / 0.60) ** 2) * fade_r
             h = g
         # the meadow edge: everything fades back to the flat meadow level
@@ -489,9 +510,9 @@ class _Plan:
                 z_prev = zz
                 ss += 0.2
             if ray_ok and slope2 <= 0.59 and self.slope_at(hx, hy) <= 0.50 \
-                    and all(self.inside(hx + 1.45 * math.cos(k * math.pi / 4),
-                                        hy + 1.45 * math.sin(k * math.pi / 4))
-                            for k in range(8)):
+                    and all(self.inside(hx + 1.45 * math.cos(k * math.pi / 12),
+                                        hy + 1.45 * math.sin(k * math.pi / 12))
+                            for k in range(24)):
                 return (hx, hy)
         bs = cands[0][0] if cands else -1.0
         raise RuntimeError(f"no reachable house site found "
@@ -693,19 +714,23 @@ def _build_terrain(plan, ground_mat):
         z = rz - plan.cliffs[j]
         pts = [(f * cr * ca, f * cr * sa, z)]
         for k in range(N_LEDGE):
-            dz, shelf, ph = plan.ledge[k]
-            z -= max(0.25, dz + 0.10 * math.sin(2.0 * a + ph)
-                     + 0.06 * plan.jit2[j])
+            dz, shelf, fq, amp, ph = plan.ledge[k]
+            # per-column noise plus a per-level angular wave: the steps are
+            # no longer parallel and equally high on every side
+            z -= max(0.16, dz * (0.60 + 0.80 * plan.ljit[k][j])
+                     + amp * math.sin(fq * a + ph))
             f -= 0.020 + 0.015 * abs(plan.jit[j])
             pts.append((f * cr * ca, f * cr * sa, z))
-            f -= max(0.10, shelf + 0.08 * plan.jit[j]) / cr
+            f -= max(0.05, shelf * (0.55 + 0.8 * abs(plan.ljit[N_LEDGE + k][j]))) / cr
             pts.append((f * cr * ca, f * cr * sa, z))
         # the hanging points keep dropping where the tip weight is high and
         # pull in faster towards the point
         wu = min(w, 5.0)     # never stack tips into an unbounded depth
         for m in range(N_TIP):
             dec = plan.tip_decay[m]
-            z -= (0.36 + 0.14 * wu) * dec + 0.04 * abs(plan.jit2[j])
+            # the tip weight drives the drop hard, so a tip column hangs
+            # clearly below its neighbours instead of blending into them
+            z -= (0.30 + 0.20 * wu) * dec + 0.04 * abs(plan.jit2[j])
             f = max(f - 0.030 - 0.055 * w * dec, 0.14)
             pts.append((f * cr * ca, f * cr * sa, z))
         # one last shelf inwards: the columns end on the cap ring
@@ -717,7 +742,7 @@ def _build_terrain(plan, ground_mat):
     # columns never differ by more than a little in radius at one level and
     # no band quad skews; the ring hugging the outline is left alone
     for _pass in range(2):
-        for k in range(1, n_pts):
+        for k in range(1, n_pts - 4):
             sm = []
             for j in range(N_COL):
                 pa, pb, pc = cols[j - 1][k], cols[j][k], \
@@ -726,10 +751,11 @@ def _build_terrain(plan, ground_mat):
                            0.25 * pa[1] + 0.5 * pb[1] + 0.25 * pc[1], pb[2]))
             for j in range(N_COL):
                 cols[j][k] = sm[j]
-    # the last three fine rings sit at constant radii (a stepped cone),
-    # so no band skews wherever a column dove deep; the points then read
-    # from their depths, not from their radius
-    for k, rad in zip((n_pts - 4, n_pts - 3, n_pts - 2), (3.0, 2.8, 2.6)):
+    # the four fine rings sit at constant radii (a stepped cone), so no
+    # band skews wherever a column dove deep; a tip then reads from its
+    # depth at that radius, not from a collapsing point
+    for k, rad in zip((n_pts - 4, n_pts - 3, n_pts - 2, n_pts - 1),
+                      (3.0, 2.8, 2.6, 2.4)):
         for j in range(N_COL):
             a = j * 2.0 * math.pi / N_COL
             cols[j][k] = (rad * math.cos(a), rad * math.sin(a),
@@ -768,10 +794,10 @@ def _build_terrain(plan, ground_mat):
     cap = []
     for j in range(half):
         a = (2 * j + 0.5) * 2.0 * math.pi / N_COL
-        # pull every cap vertex halfway towards the deepest pair: the fan
-        # triangles below then all hang at a similar depth, near their best
-        # proportion, instead of shallow ones being stretched to the apex
-        zc = zmin + 0.5 * (pair_z[j] - zmin) - 0.35
+        # the cap follows its column pair's depth almost fully, so a tip
+        # column that hung low reads as its own hanging point in the rim
+        # of the underside instead of being averaged away
+        zc = zmin + 0.85 * (pair_z[j] - zmin) - 0.30
         cap.append(len(verts))
         verts.append((2.2 * math.cos(a), 2.2 * math.sin(a), zc))
     for j in range(half):
@@ -787,7 +813,7 @@ def _build_terrain(plan, ground_mat):
     # every fan triangle stays near its best proportion (depth ~ radius)
     zc = min(verts[v][2] for v in cap)
     apex = len(verts)
-    verts.append((0.0, 0.0, zc - 2.2))
+    verts.append((0.0, 0.0, zc - 1.4))
     for j in range(half):
         j2 = (j + 1) % half
         faces.append((cap[j], cap[j2], apex))
@@ -869,17 +895,11 @@ def _build_rocks(plan, rock_mat, rng):
                 f = rng.uniform(0.82, 0.90)
                 r = f * plan._chord_r(a)
                 x, y = r * math.cos(a), r * math.sin(a)
-                t, u = _path_dist(x, y, plan.path)
-                if t > 0.72 and u < 1.9:
-                    continue          # keep the waterfall corridor clear
             elif group == 'shore':
                 a = rng.uniform(0.0, 2.0 * math.pi)
                 d = plan.pond_r + rng.uniform(0.25, 1.10)
                 x = plan.pond_c[0] + d * math.cos(a)
                 y = plan.pond_c[1] + d * math.sin(a)
-                t, u = _path_dist(x, y, plan.path)
-                if u < 1.3:
-                    continue
             else:
                 a = rng.uniform(0.0, 2.0 * math.pi)
                 rho = rng.uniform(3.2, 6.9)
@@ -887,9 +907,18 @@ def _build_rocks(plan, rock_mat, rng):
                 if math.hypot(x - plan.pond_c[0], y - plan.pond_c[1]) \
                         < plan.pond_r + 1.15:
                     continue
-                t, u = _path_dist(x, y, plan.path)
-                if u < 1.4:
-                    continue
+            # no stone may lie in the water: inside the pond disc, in the
+            # stream corridor from the shore on, or (at the rim) in the
+            # wide outlet corridor the waterfall hangs over.  Small stones
+            # on the dry shore ring are still fine.
+            if math.hypot(x - plan.pond_c[0], y - plan.pond_c[1]) \
+                    < plan.pond_r + 0.18:
+                continue
+            t, u = _path_dist(x, y, plan.path)
+            if t > plan.t_shore - 0.05 and u < 1.3:
+                continue
+            if group == 'rim' and t > 0.60 and u < 1.9:
+                continue
             if math.hypot(x - plan.house[0], y - plan.house[1]) < 2.9:
                 continue
             if math.hypot(x, y) < 3.05 + 1.5 * R:
@@ -1079,20 +1108,32 @@ def _build_water(plan, water_mat):
     z0 = sum(vlist[v][2] for v in rows[-1]) / len(rows[-1])
     ph = plan.fall['ph']
     exra = plan.fall['extra']
+    strands = plan.fall['strands']
     for i in range(1, NSW + 1):
         s = i / NSW
         cur = s * s * (3.0 - 2.0 * s)
         row = []
         for k in range(NC + 1):
             f = -1.0 + 2.0 * k / NC
-            # ragged lower end: a few broad lobes stretch into strands.
-            # It must stay smooth across the width, or the sheet corrugates
-            # vertically and its faces turn sideways.
-            exk = exra * (0.5 + 0.5 * math.sin(2.2 * f + ph[2])) ** 2
+            # ragged lower end: 2 or 3 strands of different length hang
+            # further down as smooth lobes across the width.  It must stay
+            # smooth across the width, or the sheet corrugates vertically
+            # and its faces turn sideways.
+            exk = 0.0
+            tot = 0.0
+            for (sc, sw, sl) in strands:
+                exk += sl * math.exp(-((f - sc) / sw) ** 2)
+                tot += sl
+            # normalised, so overlapping strands never stack the drop
+            exk = exra * exk / tot
             z = z0 - (plan.fall_drop + exk) * cur
-            z += 0.03 * math.sin(2.0 * math.pi * f + 5.0 * s) * s
-            off = 0.55 * s * s + 0.05 * math.sin(3.0 * math.pi * s + ph[0]) * s
-            hws = hw_end * (1.0 + 0.55 * s)
+            # waves across the width, growing with the fall
+            z += s * (0.045 * math.sin(2.0 * math.pi * f + 4.0 * s + ph[1])
+                      + 0.025 * math.sin(4.6 * math.pi * f
+                                         + 7.0 * s + ph[2]))
+            # the sheet leans out as it falls and fans wider
+            off = 0.8 * s * s + 0.05 * math.sin(3.0 * math.pi * s + ph[0]) * s
+            hws = hw_end * (1.0 + 0.9 * s)
             lat = hws * f + 0.06 * math.sin(5.0 * s + 2.0 * f) * s
             row.append(len(vlist))
             vlist.append((ex + tang[0] * off + perp[0] * lat,

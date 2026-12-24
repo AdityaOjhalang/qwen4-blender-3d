@@ -434,6 +434,7 @@ def test_seed(seed):
     for v in rocks.data.vertices:
         check(math.hypot(v.co.x, v.co.y) > 3.0,
               f"{label}: a stone reaches into the meadow")
+    plan = island._Plan(seed)
     for k, p in enumerate(parts):
         gz = ground_at(terrain, p['cx'], p['cy'])
         check(gz is not None, f"{label}: rock {k} centroid off the island")
@@ -445,6 +446,14 @@ def test_seed(seed):
         check(p['maxz'] > gz + 0.015,
               f"{label}: rock {k} fully buried (max z {p['maxz']:.3f}, "
               f"ground {gz:.3f})")
+        # no stone lies in the water: not inside the pond disc, not in the
+        # stream corridor from the shore on (small dry-shore stones fine)
+        dp = math.hypot(p['cx'] - cx, p['cy'] - cy)
+        t, u = island._path_dist(p['cx'], p['cy'], plan.path)
+        check(dp >= rp + 0.18,
+              f"{label}: rock {k} lies in the pond (d={dp:.2f})")
+        check(not (t > plan.t_shore - 0.05 and u < 1.3),
+              f"{label}: rock {k} lies in the stream (t={t:.2f}, u={u:.2f})")
 
     # ---- house site
     hx, hy, hz = res['house_site']
@@ -496,6 +505,29 @@ def test_seed(seed):
         check(False, f"{label}: unknown material kind accepted")
     except ValueError:
         pass
+
+
+# ------------------------------------------------- house site, all seeds
+def test_house_flat():
+    """Within 1.45 m of every house site the ground stays within 5 cm of
+    its z (seeds 0 to 15), and the whole ring stays on the island."""
+    for seed in range(16):
+        plan = island._Plan(seed)
+        hx, hy, hz = plan.house[0], plan.house[1], plan.house_z
+        worst = 0.0
+        on_island = True
+        for i in range(48):
+            a = 2.0 * math.pi * i / 48.0
+            x, y = hx + 1.45 * math.cos(a), hy + 1.45 * math.sin(a)
+            if not plan.inside(x, y):
+                on_island = False
+                break
+            zz = plan.height(x, y)
+            worst = max(worst, abs(zz - hz))
+        check(on_island, f"seed {seed}: house ring leaves the island")
+        check(worst <= 0.05,
+              f"seed {seed}: house pad deviates {worst:.3f} m "
+              "within 1.45 m (needs <= 0.05)")
 
 
 # --------------------------------------------------------- different seeds
@@ -576,6 +608,7 @@ def main():
         test_seed(seed)
     for seed in (5, 9, 14, 21):
         test_light(seed)
+    test_house_flat()
     test_differs()
     if FAILURES:
         print(f"test_island: {len(FAILURES)} FAILURES")
