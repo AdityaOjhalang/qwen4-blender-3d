@@ -1,0 +1,19 @@
+# Qwen League, project qwen-3d
+Rules: S:\AI\projects\_qwen-league\RULES.md. Lead = Claude, all project code = Qwen4 (localQwen/qwen4). Hidden tests in ../qwen-3d-judge (never mention to Qwen4).
+Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here -> SCOREBOARD.md.
+
+## Challenge 1: blender-studio (shared facts: blender-studio/PROJECT.md)
+- [ ] 1.1 geo.py modelling library (hard)
+- [ ] 1.2 qa.py quality checker that must catch planted faults (hard)
+- [ ] 1.3 mats.py PBR node materials + bake to textures for glTF (hard)
+- [ ] 1.4 robot.py seeded robot model (hard)
+- [ ] 1.5 rig.py skeleton + weights (hard)
+- [ ] 1.6 anim.py idle, walk, wave, no foot slide (very hard)
+- [ ] 1.7 island.py terrain, rocks, water (hard)
+- [ ] 1.8 props.py trees, house, placement (hard)
+- [ ] 1.9 scene.py light, camera, hero renders (hard)
+- [ ] 1.10 export.py one .glb robot+rig+anims, one island .glb (hard)
+- [ ] 1.11 turntable + build.py one-command build (medium)
+
+## Challenge 2: webgl-engine (not started)
+## Challenge 3: voxel-world (not started)
