@@ -1,5 +1,5 @@
 # Qwen League, project qwen-3d
-Rules: S:\AI\projects\_qwen-league\RULES.md. Lead = Claude, all project code = Qwen4 (localQwen/qwen4). Hidden tests in ../qwen-3d-judge (never mention to Qwen4).
+Rules: S:\AI\projects\_qwen-league\RULES.md. Lead = Claude, all project code = Qwen4 (localQwen/qwen4). Hidden tests are kept outside this repo until the end.
 Limit: 60 min per try, about 400 lines per task. Clock stop = TIME, not a used try.
 Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here -> SCOREBOARD.md.
 
@@ -7,9 +7,9 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 - [x] 1.1a geo.py modelling library, geometry (hard)
 - [x] 1.1b uv.py unwrap (hard)
 - [ ] 1.2a qa.py mesh checks, must catch planted faults (hard)
-- [ ] 1.2b qa_rig.py weight and animation checks (hard)
 - [ ] 1.3 mats.py PBR node materials + bake to textures for glTF (hard)
 - [ ] 1.4 robot.py seeded robot model (hard)
+- [ ] 1.2b qa_rig.py weight and animation checks (hard)
 - [ ] 1.5 rig.py skeleton + weights (hard)
 - [ ] 1.6 anim.py idle, walk, wave, no foot slide (very hard)
 - [ ] 1.7 island.py terrain, rocks, water (hard)
