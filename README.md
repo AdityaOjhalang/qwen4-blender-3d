@@ -53,7 +53,7 @@ Rules that changed on the way:
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
 | 1.8a Trees and plants | Pass after 2 fixes | 3 | 82 | all |
 | 1.8b Little house | Pass after 1 fix, with one `TIME` stop | 2 | 129 | 2173 of 2173 |
-| 1.9 Scene, light, camera | running | | | |
+| 1.9 Scene, light, camera | try 1 failed (one of three pictures), fix running | 1 | 60 | 204 of 205 |
 | 1.9b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -133,6 +133,16 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![The house, accepted version](docs/24-house-final.png)
 
 *Accepted after fix 1: real tile rows, a proper log pile, sills in place. [Seed 1](docs/25-house-seed1.png) has a red door and a flower box.*
+
+![The robot waves](docs/27-wave.jpg)
+
+![The robot walks](docs/28-walk.jpg)
+
+*Everything together, try 1, Qwen4's own light and camera. Both robot pictures work well.*
+
+![The whole island, try 1](docs/26-hero-try1.jpg)
+
+*The third picture of try 1 failed: a tree hides the house and crosses the robot, the sky is empty and the rock is flat.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 

@@ -3,3 +3,6 @@ __pycache__/
 *.blend1
 node_modules/
 tmp/
+blender-studio/out/hero.png
+blender-studio/out/wave.png
+blender-studio/out/walk.png
