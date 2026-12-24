@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 2 of 13 tasks of challenge 1 are accepted (Dec 24, 2026).
+Status: **in progress**. 3 of 14 tasks of challenge 1 are accepted (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but neither accepted task passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only one of three tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 It is too early to say anything about how good its models look: no robot or island exists yet.
@@ -43,12 +43,13 @@ Rules that changed on the way:
 |---|---|---|---|---|
 | 1.1a Modelling library, geometry | Pass after 1 fix | 2, plus 2 `TIME` stops shared with 1.1b | 104 | all pass |
 | 1.1b UV unwrapping | Pass after 1 fix | 2 | 68 | 1297 of 1297, with 1.1a |
-| 1.2a Mesh quality checker | running | | | |
-| 1.3 to 1.11 | not started | | | |
+| 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
+| 1.3 Robot materials | running | | | |
+| 1.2b, 1.4 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 0 | 2 | 0 |
+| 1 | 2 | 0 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -92,11 +93,12 @@ def _sub(a, b):
   - The first task was far too big.
   - The first brief was vague about UV maps. Qwen4 gave every face its own island, which the brief allowed.
   - Three hidden checks were too narrow, for rounded corners, bevelled panels and star shapes. They were corrected after a result was seen, because the checks were wrong.
+  - Five checks for the mesh checker were plainly wrong (parts meant to overlap were 15 cm apart, and a triangle count was off). Qwen4's answers were right.
 - Measured: check counts, minutes, line counts. Opinion: code style, and later the looks of the renders.
 
 ## Run it
 
-Needs Blender 4.5. The tests need no window and exit with 0 when they pass. On the test PC they ran through a small wrapper script, so these plain commands are untested:
+Needs Blender 4.5. The tests need no window and exit with 0 when they pass. `qa_file.py` checks the meshes in any .blend file. On the test PC they ran through a small wrapper script, so these plain commands are untested:
 
 ```
 blender -b --factory-startup -P blender-studio/tests/test_geo.py

@@ -6,8 +6,8 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 ## Challenge 1: blender-studio (shared facts: blender-studio/PROJECT.md)
 - [x] 1.1a geo.py modelling library, geometry (hard)
 - [x] 1.1b uv.py unwrap (hard)
-- [ ] 1.2a qa.py mesh checks, must catch planted faults (hard)
-- [ ] 1.3 mats.py PBR node materials + bake to textures for glTF (hard)
+- [x] 1.2a qa.py mesh checks, must catch planted faults (hard)
+- [ ] 1.3 mats.py seven robot PBR node materials (hard)
 - [ ] 1.4 robot.py seeded robot model (hard)
 - [ ] 1.2b qa_rig.py weight and animation checks (hard)
 - [ ] 1.5 rig.py skeleton + weights (hard)
@@ -15,6 +15,7 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 - [ ] 1.7 island.py terrain, rocks, water (hard)
 - [ ] 1.8 props.py trees, house, placement (hard)
 - [ ] 1.9 scene.py light, camera, hero renders (hard)
+- [ ] 1.9b bake.py bake node materials to glTF textures (hard)
 - [ ] 1.10 export.py one .glb robot+rig+anims, one island .glb (hard)
 - [ ] 1.11 turntable + build.py one-command build (medium)
 

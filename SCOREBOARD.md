@@ -7,3 +7,4 @@
 | 1.1a geometry (all but unwrap) | hard | fix 1 | PASS | (78 in total) | All geometry checks pass (about 1150: volumes, sizes, manifold, winding, self intersection, errors, determinism) | - |
 | 1.1b uv.py unwrap | hard | 1 | FAIL | 27 | 1247/1249. Any pipe with a bend gets overlapping UVs (3 to 23 percent). Rest is very good: own unroll maths, even density, 5 to 19 islands | tested only straight and spiral pipes, no single elbow |
 | 1.1b uv.py unwrap | hard | fix 1 | PASS | 41 | 1297/1297, including 24 new random bent pipes. Found the real cause (odd number of bends) and proved its new test fails on the old code | - |
+| 1.2a qa.py mesh checker | hard | 1 | PASS | 14 | 116/116. Caught every planted fault, no false alarms, 1 s for 80 parts. 1400 lines with tests instead of about 400. (5 checks first failed because of my own wrong test meshes) | - |
