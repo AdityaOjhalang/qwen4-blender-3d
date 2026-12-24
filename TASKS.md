@@ -1,6 +1,7 @@
 # Qwen League, project qwen-3d
 Rules: S:\AI\projects\_qwen-league\RULES.md. Lead = Claude, all project code = Qwen4 (localQwen/qwen4). Hidden tests are kept outside this repo until the end.
 Limit: 60 min per try, about 400 lines per task. Clock stop = TIME, not a used try.
+Pictures: after every visual task, put a render in docs/ and show it in README.md (user request).
 Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here -> SCOREBOARD.md.
 
 ## Challenge 1: blender-studio (shared facts: blender-studio/PROJECT.md)

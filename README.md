@@ -57,6 +57,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 
 *Shapes from Qwen4's library. The scene, colours and lighting of this test picture were made by the judge.*
 
+![First try at the robot materials](docs/02-materials-try1.png)
+
+*Materials, try 1 (failed): paint, bare metal, dark metal, rubber, visor, glow and hazard stripes, all made from shader nodes. The metals and the visor look right. The paint wear looks like white specks, the glow is flat, and the stripes should be diagonal. The scene and lighting were made by the judge.*
+
 ## What it did well
 
 **It worked out hard maths without help.** Blender's own unwrap tool failed on a long spiral pipe. By its own report, Qwen4 measured this and dropped the tool. It then wrote its own method, which unrolls a surface face by face. Each new face is turned and scaled so that the shared edge fits exactly ([uv.py](blender-studio/studio/uv.py)):
