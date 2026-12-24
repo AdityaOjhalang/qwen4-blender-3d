@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 10 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 11 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only three of ten accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only three of eleven accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
@@ -52,12 +52,13 @@ Rules that changed on the way:
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
 | 1.8a Trees and plants | Pass after 2 fixes | 3 | 82 | all |
-| 1.8b Little house | try 1 failed, fix running | 1 | 86 | 2074 of 2079 |
-| 1.9 to 1.11 | not started | | | |
+| 1.8b Little house | Pass after 1 fix, with one `TIME` stop | 2 | 129 | 2173 of 2173 |
+| 1.9 Scene, light, camera | running | | | |
+| 1.9b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 3 | 7 | 1 |
+| 3 | 8 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -128,6 +129,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![The house, end of try 1](docs/23-house-try1.png)
 
 *End of try 1, another seed. The plank under the back window is a window sill turned by 90 degrees. Qwen4 saw it and only reported that sills "read as thin sticks".*
+
+![The house, accepted version](docs/24-house-final.png)
+
+*Accepted after fix 1: real tile rows, a proper log pile, sills in place. [Seed 1](docs/25-house-seed1.png) has a red door and a flower box.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 

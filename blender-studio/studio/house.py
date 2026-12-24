@@ -324,14 +324,19 @@ class _Mesh:
         self.mat = []
         self.tint = []
         self.own = []
+        self.parts = []      # names, one per added part
+        self.pidx = []       # part index per vertex
 
     def add(self, verts, faces, mat_idx, tint, name='part'):
         off = len(self.verts)
+        pid = len(self.parts)
+        self.parts.append(name)
         self.verts.extend(verts)
         self.faces.extend(tuple(i + off for i in f) for f in faces)
         self.mat.extend([mat_idx] * len(faces))
         self.tint.extend([tuple(tint)] * len(verts))
         self.own.extend([name] * len(verts))
+        self.pidx.extend([pid] * len(verts))
 
     def add_geo(self, name, ob, M, mat_idx, tint):
         """Steal the geometry of a fresh geo primitive, place it with M and
@@ -528,12 +533,14 @@ def _add_base(mesh, plan):
                  _stone_tint(rng), bevel=0.015, axes=axes)
 
 
-def _wall_panels(u0, u1, z0, z1, openings, ext=0.006):
+def _wall_panels(u0, u1, z0, z1, openings, ext=0.02, wall_no=0):
     """Split a wall rectangle into panels around rectangular openings
-    (ua, ub, za, zb).  Panels reach 6 mm past their interior joints so that
-    neighbours overlap instead of touching face to face (no coincident
-    corners, no shared planes); panels at the wall ends are not extended.
-    Returns a list of (ua, ub, za, zb) panels."""
+    (ua, ub, za, zb).  Panels reach 2 cm past their interior joints so that
+    neighbours overlap far beyond the bevel of each edge (no groove line
+    at the joint); panels at the wall ends are not extended.  Every panel
+    carries a small depth stagger (0, 0.8 or 1.6 mm towards the outside)
+    that differs from its neighbours, so overlapping faces never lie in
+    one plane.  Returns a list of (ua, ub, za, zb, stagger) panels."""
     cuts = sorted({u0, u1} | {e for o in openings for e in (o[0], o[1])
                                if u0 < e < u1})
     out = []
@@ -549,17 +556,37 @@ def _wall_panels(u0, u1, z0, z1, openings, ext=0.006):
             ua -= ext
         if ub < u1 - 1e-9:
             ub += ext
+        # depth stagger and a tiny height jitter, cycling over the panels:
+        # neighbours in u, in z and above/below an opening all get different
+        # planes, so no two panels ever share one; the stagger cycles over
+        # four values, the height jitter alternates, so neither the flat
+        # faces nor the 45 degree bevel faces at a joint (which mix the two)
+        # land on a neighbour's plane; every wall starts 5 mm deeper than
+        # the previous one, so bevels of two walls never meet either
+        # stagger and height jitter cycle per appended panel (an opening
+        # column consumes two of them), so every pair of panels that
+        # overlaps in plan differs in both
         if hit is None:
-            out.append((ua, ub, z0, z1))
+            k = len(out)
+            out.append((ua, ub, z0 + (k % 3) * 0.004,
+                        z1 - (k % 3) * 0.004,
+                        (k % 4) * 0.007, 0.008 + (k % 3) * 0.003))
         else:
             if hit[2] > z0 + 1e-6:
-                out.append((ua, ub, z0, hit[2]))
+                k = len(out)
+                out.append((ua, ub, z0 + (k % 3) * 0.004,
+                            hit[2] - 0.0008,
+                            (k % 4) * 0.007, 0.008 + (k % 3) * 0.003))
             if hit[3] < z1 - 1e-6:
-                out.append((ua, ub, hit[3] - ext, z1))
+                k = len(out)
+                out.append((ua, ub, hit[3] - ext,
+                            z1 - (k % 3) * 0.004,
+                            (k % 4) * 0.007, 0.008 + (k % 3) * 0.003))
     return out
 
 
 _WALLS = {}   # filled by build_house: name -> (axis, sigma, d)
+_LAST_PART_NAMES = None   # (house part names, glow part names), per build
 
 
 def _wall_box(mesh, name, wall, ua, ub, oa, ob, za, zb, mat_idx, tint,
@@ -596,14 +623,21 @@ def _openings(plan):
 def _add_walls(mesh, plan):
     rng = plan.rng
     op = _openings(plan)
-    for (name, wall) in _WALLS.items():
+    for wi, (name, wall) in enumerate(_WALLS.items()):
         axis, sigma, d = wall
-        u0, u1 = (-plan.b, plan.b) if axis == 'x' else (-plan.a, plan.a)
-        for (ua, ub, za, zb) in _wall_panels(u0, u1, _Z_WB, plan.z_e,
-                                             op[name]):
-            _wall_box(mesh, 'wall', wall, ua, ub, -plan.t_wall, 0.0, za, zb,
-                      _M_PLASTER, _jitter(plan.plaster_tint, 0.05, rng),
-                      bevel=0.010)
+        # the front/back walls stop 1 cm short of the side walls' inner
+        # faces: at the corners the two wall bands then never overlap in
+        # plan, so no face of one lies in the plane of a face of the other
+        lim = plan.b - plan.t_wall - 0.013 if axis == 'x' else plan.a
+        u0, u1 = (-lim, lim)
+        t_w = (wi - 1.5) * 0.002
+        roll = _rot_axes(0.0, t_w, 0.0) if axis == 'x' \
+            else _rot_axes(t_w, 0.0, 0.0)
+        for (ua, ub, za, zb, stag, bev) in _wall_panels(
+                u0, u1, _Z_WB, plan.z_e, op[name], wall_no=wi):
+            _wall_box(mesh, 'wall', wall, ua, ub, -plan.t_wall + stag, stag,
+                      za, zb, _M_PLASTER, _jitter(plan.plaster_tint, 0.05,
+                      rng), bevel=bev, axes=roll)
 
 
 def _girt_spans(u0, u1, openings, margin=0.10):
@@ -628,53 +662,55 @@ def _add_beams(mesh, plan):
     op = _openings(plan)
     beam_t = _jitter(_BEAM_TINT, 0.07, rng)
 
-    # corner posts
+    # corner posts, a little crooked
     for sx in (1, -1):
         for sy in (1, -1):
-            axes = _rot_axes(rng.uniform(-0.012, 0.012),
-                             rng.uniform(-0.012, 0.012),
-                             rng.uniform(-0.010, 0.010))
+            axes = _rot_axes(rng.uniform(-0.020, 0.020),
+                             rng.uniform(-0.020, 0.020),
+                             rng.uniform(-0.016, 0.016))
             _box(mesh, 'post',
                  (sx * (a - 0.035), sy * (b - 0.035), (z_e + plan.z_bt) / 2.0),
-                 (0.09, 0.09, z_e + 0.06 - plan.z_bt + 0.03),
+                 (0.115, 0.115, z_e + 0.06 - plan.z_bt + 0.03),
                  _M_WOOD, beam_t, bevel=0.012, axes=axes)
 
-    # girders: a lower one split around the openings, an upper one full
+    # girders: a lower one split around the openings, an upper one full;
+    # thick, hand-set beams, slightly crooked along their length
     z_hi = z_e - 0.095
     for (name, wall) in _WALLS.items():
         axis, sigma, d = wall
-        u0, u1 = (-b + 0.03, b - 0.03) if axis == 'x' else (-a + 0.03,
-                                                            a - 0.03)
+        lim = (b - plan.t_wall - 0.013) if axis == 'x' else a
+        u0, u1 = (-lim + 0.03, lim - 0.03)
         for zc, spans in ((plan.z_girder_lo,
                            _girt_spans(u0, u1, op[name])),
                           (z_hi, [(u0, u1)])):
             for (s0, s1) in spans:
-                tl = rng.uniform(0.008, 0.012)
+                tl = rng.uniform(0.012, 0.022)
                 if axis == 'x':
                     axes = _rot_axes(rng.uniform(-tl, tl), 0.0,
                                      rng.uniform(-tl * 0.6, tl * 0.6))
                 else:
                     axes = _rot_axes(0.0, rng.uniform(-tl, tl),
                                      rng.uniform(-tl * 0.6, tl * 0.6))
-                _wall_box(mesh, 'girder', wall, s0, s1, -0.02, 0.045,
-                          zc - 0.0425, zc + 0.0425, _M_WOOD,
+                _wall_box(mesh, 'girder', wall, s0, s1, -0.025, 0.05,
+                          zc - 0.0575, zc + 0.0575, _M_WOOD,
                           _jitter(_BEAM_TINT, 0.07, rng), bevel=0.010,
                           axes=axes)
 
-    # diagonal braces on both side walls, from the corner posts inwards;
-    # they stay clear of the window frames (|u| <= 0.41 there)
+    # diagonal braces on both side walls, running from the upper girder at
+    # the corner post down to the lower girder, beam to beam; they stay
+    # clear of the window frames (|u| <= 0.41 there)
     for sy in (1, -1):
         for sx in (1, -1):
-            Ax = sx * (a - 0.055)
+            Ax = sx * (a - 0.035)
             Bx = sx * 0.45
-            Az = z_e - 0.14
-            Bz = z_e - 0.62
+            Az = z_e - 0.16
+            Bz = plan.z_girder_lo + 0.03
             d = Vector((Bx - Ax, 0.0, Bz - Az))
             length = d.length + 0.16
             axes = _axes_from(d.normalized(), Vector((0.0, sy, 0.0)))
             _box(mesh, 'brace', ((Ax + Bx) / 2.0, sy * (b + 0.013),
                                  (Az + Bz) / 2.0),
-                 (length, 0.05, 0.075), _M_WOOD,
+                 (length, 0.06, 0.09), _M_WOOD,
                  _jitter(_BEAM_TINT, 0.07, rng), bevel=0.010, axes=axes)
 
 
@@ -686,7 +722,10 @@ def _add_gables(mesh, plan):
         outline = [(-(a + 0.02), z_e - 0.06), (a + 0.02, z_e - 0.06),
                    (0.0, plan.ridge - 0.03)]
         ob = geo.extrude_polygon('gable', outline, 0.09, bevel=0.012)
+        # a slight turn about Z keeps the gable caps from ever lying in a
+        # wall face's plane (the corners stay hidden by roof and post)
         M = (Matrix.Translation((0.0, sy * (b - 0.041), 0.0))
+             @ Matrix.Rotation(0.02, 4, 'Z')
              @ Matrix.Rotation(math.pi / 2.0, 4, 'X'))
         mesh.add_geo('gable', ob, M, _M_PLASTER,
                      _jitter(plan.plaster_tint, 0.05, rng))
@@ -756,6 +795,11 @@ def _add_ridge_beam(mesh, plan):
 
 
 def _add_tiles(mesh, plan):
+    """Rows of tiles along the eaves (courses).  Every second row is shifted
+    by half a tile and ends in half tiles, so the joints of neighbouring
+    rows never line up; each tile is a little turned, lifted or shorter, and
+    each row stands a little above the row below it, so the lower edge of a
+    tile reads as a small step with a shadow."""
     rng = plan.rng
     y_span = 2.0 * (plan.b + plan.ovh_y) - 0.06
     n_cols = max(6, int(round(y_span / (plan.tile_w + plan.tile_gap))))
@@ -764,6 +808,7 @@ def _add_tiles(mesh, plan):
     x_end = plan.x_e - 0.14
     step = (x_end - x_start) / (plan.n_rows - 1)
     yhat = Vector((0.0, 1.0, 0.0))
+    hw = (pitch - plan.tile_gap) / 2.0
     for sigma in (1, -1):
         for r in range(plan.n_rows):
             x_r = x_start + r * step
@@ -771,21 +816,49 @@ def _add_tiles(mesh, plan):
             zb = plan.roof_z(x_r + step / 2.0)
             chord = math.hypot(step, zb - za)
             L = chord * 1.60 + 0.012
-            lift = r * plan.tile_lift
-            for i in range(n_cols):
-                y_c = (-y_span / 2.0 + pitch * (i + 0.5)
-                       + rng.uniform(-1.0, 1.0) * plan.tile_jit)
-                # the width follows the pitch so every column gap stays the
-                # small random width, never a wide open joint
-                w_i = pitch - plan.tile_gap * rng.uniform(0.7, 1.4)
-                L_i = L * (1.0 + rng.uniform(-0.04, 0.04))
+            # the cells of this row: whole tiles, or a half tile at each end
+            cells = []
+            if r % 2:
+                cells.append((-y_span / 2.0, hw))
+                pos = -y_span / 2.0 + hw + plan.tile_gap
+                for _ in range(n_cols - 1):
+                    cells.append((pos, pitch))
+                    pos += pitch
+                cells.append((y_span / 2.0 - hw, hw))
+            else:
+                pos = -y_span / 2.0
+                for _ in range(n_cols):
+                    cells.append((pos, pitch))
+                    pos += pitch
+            for ci, (p0, cw) in enumerate(cells):
+                y_c = p0 + 0.5 * cw + rng.uniform(-1.0, 1.0) * plan.tile_jit
+                # the width follows the cell so every gap stays the small
+                # random width, never a wide open joint
+                w_i = cw - plan.tile_gap * rng.uniform(
+                    0.7, 1.4) if cw >= pitch * 0.75 else \
+                    cw - plan.tile_gap * rng.uniform(0.35, 0.5)
+                L_i = L * (1.0 + rng.uniform(-0.06, 0.06))
+                if rng.random() < 0.12:
+                    L_i *= 0.88            # a tile cut a little shorter
+                # every tile sinks the same 12 mm into the slab and stands a
+                # little higher or lower along the row: the lift steps are
+                # fixed quantised values, so no two tiles (or a tile and the
+                # slab) ever share a plane
+                lift_i = (ci % 5) * 0.003
+                if rng.random() < 0.15:
+                    lift_i += 0.0045
                 th_i = plan.tile_th * (1.0 + rng.uniform(-0.06, 0.06))
-                x_j = x_r + rng.uniform(-1.0, 1.0) * plan.tile_jit * 0.6
+                # the along-slope jitter cycles with the tile index, so two
+                # tiles with the same lift and turn never share a plane
+                x_j = x_r + (ci % 3 - 1) * 0.002
                 P, t, n = _slope_frame(plan, sigma, x_j)
-                center = P + n * (th_i / 2.0 - 0.010 + lift) \
+                center = P + n * (th_i / 2.0 - 0.010 + lift_i) \
                     + yhat * y_c
                 alpha = rng.uniform(-1.0, 1.0) * 0.030
-                beta = rng.uniform(-1.0, 1.0) * 0.045
+                # the roll cycles between two clearly different turns, so no
+                # tile face is parallel enough to a neighbour's (or to the
+                # slab's) to lie in its plane
+                beta = 0.024 + (ci % 2) * 0.028 + rng.uniform(-0.004, 0.004)
                 R = (Matrix.Rotation(beta, 3, 'Y')
                      @ Matrix.Rotation(alpha, 3, n))
                 axes = (R @ t, R @ yhat, R @ n)
@@ -818,28 +891,55 @@ def _add_chimney(mesh, plan):
     # rises from, not as one more pale block
     mesh.add(verts, faces, _M_STONE, _mul(_stone_tint(rng), 0.62))
 
-    # ---- the upright stones
+    # ---- the upright stones: chunky blocks of different size, courses of
+    # one or two stones with offset joints, never a row of same boxes
     z0 = z_top - 0.025
     z_stack_top = plan.chim_cap - 0.065
     n_up = plan.chim_n
     hh = (z_stack_top - z0) / n_up
     assert hh > 0.045
+    hs = [hh * rng.uniform(0.70, 1.30) for _ in range(n_up)]
+    fac = (z_stack_top - z0) / sum(hs)
+    z = z0
     last_rz = 0.0
     last = (0.24, 0.24, sigma * xc, yc, z_stack_top)
     for k in range(n_up):
-        f = 0.88 if k == n_up - 1 else rng.uniform(0.86, 1.14)
-        sx = rng.uniform(0.20, 0.28) * f
-        sy = rng.uniform(0.20, 0.27) * f
-        cz = z0 + k * hh + (hh + 0.022) / 2.0
-        # small offsets only: a solid masonry stack, not a wobbling totem
-        rz = rng.uniform(-0.10, 0.10)
+        h_k = hs[k] * fac
+        sh = h_k + 0.016                 # bites into the course below/above
+        cz = z + h_k / 2.0
+        # offset joints: each course shifts against the one below
+        cx = sigma * xc + rng.uniform(-0.022, 0.022)
+        cy = yc + rng.uniform(-0.022, 0.022)
+        rz = rng.uniform(-0.09, 0.09)
         last_rz = rz
-        last = (sx, sy, sigma * xc + rng.uniform(-0.016, 0.016),
-                yc + rng.uniform(-0.016, 0.016), cz)
-        axes = _rot_axes(rng.uniform(-0.02, 0.02),
-                         rng.uniform(-0.02, 0.02), rz)
-        _box(mesh, 'chim_stone', last[2:5], (sx, sy, hh + 0.022),
-             _M_STONE, _stone_tint(rng), bevel=0.014, axes=axes)
+        sy_s = rng.uniform(0.17, 0.26)
+        if rng.random() < 0.45:
+            # two stones side by side, of different width
+            sx_tot = rng.uniform(0.21, 0.29)
+            f = rng.uniform(0.38, 0.62)
+            s1 = sx_tot * f - 0.004
+            s2 = sx_tot * (1.0 - f) - 0.004
+            axes = _rot_axes(rng.uniform(-0.015, 0.015),
+                             rng.uniform(-0.015, 0.015), rz)
+            u_ax = Vector((math.cos(rz), math.sin(rz), 0.0))
+            _box(mesh, 'chim_stone', (cx - u_ax.x * (s2 + 0.004) / 2.0,
+                                      cy - u_ax.y * (s2 + 0.004) / 2.0, cz),
+                 (s1, sy_s * rng.uniform(0.85, 1.05), sh), _M_STONE,
+                 _stone_tint(rng), bevel=0.014, axes=axes)
+            _box(mesh, 'chim_stone', (cx + u_ax.x * (s1 + 0.004) / 2.0,
+                                      cy + u_ax.y * (s1 + 0.004) / 2.0, cz),
+                 (s2, sy_s * rng.uniform(0.85, 1.05), sh), _M_STONE,
+                 _stone_tint(rng), bevel=0.014, axes=axes)
+            last = (s1 + s2 + 0.008, sy_s, cx, cy, cz + sh / 2.0)
+        else:
+            sx_tot = rng.uniform(0.20, 0.28)
+            axes = _rot_axes(rng.uniform(-0.015, 0.015),
+                             rng.uniform(-0.015, 0.015), rz)
+            _box(mesh, 'chim_stone', (cx, cy, cz),
+                 (sx_tot, sy_s, sh), _M_STONE, _stone_tint(rng),
+                 bevel=0.014, axes=axes)
+            last = (sx_tot, sy_s, cx, cy, cz + sh / 2.0)
+        z += h_k
 
     # ---- the cap, a darker slab of its own
     sx, sy, cx, cy, cz = last
@@ -869,12 +969,12 @@ def _add_door(mesh, plan):
     _wall_box(mesh, 'door_jamb', wall, yr - 0.012, yr + 0.075,
               -0.062, 0.042, z_bt - 0.03, door_top + 0.035,
               _M_WOOD, fr_t, bevel=0.010)
-    _wall_box(mesh, 'door_head', wall, yl - 0.075, yr + 0.075,
-              -0.062, 0.042, door_top - 0.015, door_top + 0.04,
+    _wall_box(mesh, 'door_head', wall, yl - 0.067, yr + 0.067,
+              -0.060, 0.044, door_top - 0.04, door_top + 0.04,
               _M_WOOD, fr_t, bevel=0.010)
     # the sill at the threshold
     _wall_box(mesh, 'door_sill', wall, yl - 0.09, yr + 0.09,
-              -0.07, 0.06, z_bt - 0.05, z_bt + 0.014,
+              -0.050, 0.06, z_bt - 0.05, z_bt + 0.014,
               _M_WOOD, _jitter(_SILL_TINT, 0.06, rng), bevel=0.008)
 
     # the closed plank door, set back in the opening
@@ -938,34 +1038,42 @@ def _add_door(mesh, plan):
              _M_METAL, _WHITE, segments=8, bevel=0.004)
 
 
-def _add_window(mesh, glow, plan, wall_name, wspec, glow_mat):
+def _add_window(mesh, glow, plan, wall_name, wspec, win_no, glow_mat):
     """Frame, cross bars, sill board on the wall; the recessed glowing pane
     goes to the glow mesh."""
     rng = plan.rng
     wall = _WALLS[wall_name]
     u_c, w, z0, z1 = wspec
+    u_c = u_c + (win_no % 3 - 1) * 0.0015
     fr_t = _jitter(_FRAME_TINT, 0.08, rng)
+    # trim backs, each on its own plane, all in front of the pane
     _wall_box(mesh, 'win_jamb', wall, u_c - w / 2.0 - 0.06,
-              u_c - w / 2.0 + 0.015, -0.078, 0.038, z0 - 0.06, z1 + 0.045,
+              u_c - w / 2.0 + 0.015, -0.050, 0.038, z0 - 0.06, z1 + 0.045,
               _M_WOOD, fr_t, bevel=0.008)
     _wall_box(mesh, 'win_jamb', wall, u_c + w / 2.0 - 0.015,
-              u_c + w / 2.0 + 0.06, -0.078, 0.038, z0 - 0.06, z1 + 0.045,
+              u_c + w / 2.0 + 0.06, -0.050, 0.038, z0 - 0.06, z1 + 0.045,
               _M_WOOD, fr_t, bevel=0.008)
-    _wall_box(mesh, 'win_head', wall, u_c - w / 2.0 - 0.06,
-              u_c + w / 2.0 + 0.06, -0.078, 0.038, z1 - 0.015, z1 + 0.05,
+    # every trim board stands a little proud of the next, so no two of
+    # them share a plane where they overlap at the frame corners
+    _wall_box(mesh, 'win_head', wall, u_c - w / 2.0 - 0.052,
+              u_c + w / 2.0 + 0.052, -0.046, 0.040, z1 - 0.035, z1 + 0.05,
               _M_WOOD, fr_t, bevel=0.008)
-    _wall_box(mesh, 'win_rail', wall, u_c - w / 2.0 - 0.06,
-              u_c + w / 2.0 + 0.06, -0.078, 0.038, z0 - 0.055, z0 + 0.015,
+    _wall_box(mesh, 'win_rail', wall, u_c - w / 2.0 - 0.052,
+              u_c + w / 2.0 + 0.052, -0.052, 0.036, z0 - 0.055, z0 + 0.015,
               _M_WOOD, fr_t, bevel=0.008)
     # cross bars, a little in front of the pane
     zc = 0.5 * (z0 + z1)
     _wall_box(mesh, 'win_bar_v', wall, u_c - 0.017, u_c + 0.017,
-              -0.045, -0.012, z0 - 0.012, z1 + 0.012,
+              -0.047, -0.014, z0 - 0.012, z1 + 0.012,
               _M_WOOD, fr_t, bevel=0.004)
     _wall_box(mesh, 'win_bar_h', wall, u_c - w / 2.0 - 0.012,
-              u_c + w / 2.0 + 0.012, -0.045, -0.012, zc - 0.017,
+              u_c + w / 2.0 + 0.012, -0.043, -0.010, zc - 0.017,
               zc + 0.017, _M_WOOD, fr_t, bevel=0.004)
-    # the sill board, tilted slightly down towards the outside
+    # the sill board, tilted slightly down towards the outside.  The box
+    # axes follow the wall: width along the wall (u), depth outward (o),
+    # thickness up (z); on x-walls the depth is the first size component,
+    # so the axes order swaps there, otherwise the sill turns 90 degrees
+    # and sticks out of the wall like a perch.
     axis, sigma, d = wall
     u_hat = Vector((0.0, 1.0, 0.0)) if axis == 'x' else Vector((1.0, 0.0, 0.0))
     o_hat = Vector((sigma, 0.0, 0.0)) if axis == 'x' \
@@ -973,7 +1081,11 @@ def _add_window(mesh, glow, plan, wall_name, wspec, glow_mat):
     R = Matrix.Rotation(0.06, 3, u_hat)
     if (R @ o_hat).z > 0.0:
         R = Matrix.Rotation(-0.06, 3, u_hat)
-    axes = (u_hat, R @ o_hat, R @ Vector((0.0, 0.0, 1.0)))
+    if axis == 'x':
+        a1, a2 = R @ o_hat, sigma * u_hat
+    else:
+        a1, a2 = u_hat, R @ o_hat
+    axes = (a1, a2, a1.cross(a2).normalized())
     _wall_box(mesh, 'win_sill', wall, u_c - w / 2.0 - 0.08,
               u_c + w / 2.0 + 0.08, -0.015, 0.075, z0 - 0.055, z0 - 0.012,
               _M_WOOD, _jitter(_SILL_TINT, 0.06, rng), bevel=0.007,
@@ -1020,10 +1132,11 @@ def _add_lamp(mesh, glow, plan, glow_mat):
 def _add_steps(mesh, plan):
     rng = plan.rng
     a, y0, z_bt = plan.a, plan.y0, plan.z_bt
-    # the upper step: the doorstep in front of the door
-    _box(mesh, 'step_up', (a + 0.16, y0, (z_bt - 0.03) / 2.0),
-         (0.48, 1.20, z_bt + 0.03), _M_STONE, _stone_tint(rng),
-         bevel=0.015)
+    # the upper step: the doorstep in front of the door; its top sits
+    # 4 mm under the base top, so the two never share a plane
+    _box(mesh, 'step_up', (a + 0.16, y0, (z_bt - 0.034) / 2.0),
+         (0.48, plan.w_d + 0.32, z_bt + 0.030 - 0.004), _M_STONE,
+         _stone_tint(rng), bevel=0.015)
     # the lower step: its bottom follows the ground under the whole footprint
     xs0, xs1 = a + 0.32, a + 0.76
     gmin = 0.0
@@ -1069,24 +1182,28 @@ def _add_barrel(mesh, plan):
 
 
 def _add_firewood(mesh, plan):
+    """A wood pile against the side wall: rows of split logs lying along the
+    wall, each upper row seated in the hollow of the row below, so the round
+    cut ends show at both ends of the pile."""
     rng = plan.rng
     sy = plan.wood_side
     b = plan.b
-    z = None
-    r_prev = None
-    for k in range(plan.wood_rows):
-        r = rng.uniform(0.045, 0.062)
-        l = rng.uniform(0.40, 0.55)
-        zc = (r - 0.035) if z is None else z + (r_prev + r) * 0.78
-        yc = sy * (b + 0.02)
-        xc = rng.uniform(-0.06, 0.06)
-        tilt = _rot_axes(rng.uniform(-0.04, 0.04), rng.uniform(-0.04, 0.04),
-                         rng.uniform(-0.05, 0.05))
-        axes = (tilt[1], tilt[2], tilt[0])   # the log lies along X
-        _cyl(mesh, 'log', (xc, yc, zc), r, l, _M_BARK,
-             _jitter((0.34, 0.235, 0.145), 0.10, rng), segments=9,
-             bevel=0.008, axes=axes)
-        z, r_prev = zc, r
+    r0 = rng.uniform(0.048, 0.060)
+    z = 0.0
+    for k, n_log in enumerate((4, 3, 2)):
+        r = r0 * rng.uniform(0.92, 1.08)
+        zc = (r - 0.012) if k == 0 else z + 1.55 * r + 0.004
+        for i in range(n_log):
+            l = rng.uniform(0.40, 0.55)
+            xc = rng.uniform(-0.05, 0.05)
+            yc = sy * (b - 0.012) + sy * (k * 0.95 + i * 1.9) * r
+            tilt = _rot_axes(rng.uniform(-0.03, 0.03), rng.uniform(-0.03, 0.03),
+                             rng.uniform(-0.02, 0.02))
+            axes = (tilt[1], tilt[2], tilt[0])   # the log lies along X
+            _cyl(mesh, 'log', (xc, yc, zc), r, l, _M_BARK,
+                 _jitter((0.34, 0.235, 0.145), 0.10, rng), segments=9,
+                 bevel=0.008, axes=axes)
+        z = zc
 
 
 def _add_flowerbox(mesh, plan):
@@ -1142,6 +1259,11 @@ def _finish(mesh, name, mat_list):
                                      domain='POINT')
     for i, t in enumerate(mesh.tint):
         attr.data[i].color = (t[0], t[1], t[2], 1.0)
+    # which part every vertex belongs to: tests check parts against each
+    # other (no two parts sharing a plane of faces)
+    pattr = data.attributes.new(name='nd_part', type='INT', domain='POINT')
+    for i, p in enumerate(mesh.pidx):
+        pattr.data[i].value = p
     unwrap(obj)
     return obj
 
@@ -1167,7 +1289,7 @@ def build_house(island, seed=0):
         raise ValueError(
             f"island must be the dict returned by build_island: {exc}")
 
-    global _WALLS
+    global _WALLS, _LAST_PART_NAMES
     plan = _Plan(seed, hx, hy, hz, height)
     # the side walls stand 4 mm inside the front/back wall faces, so no two
     # wall faces are ever coplanar at the corners (no flickering faces)
@@ -1209,12 +1331,13 @@ def build_house(island, seed=0):
         _add_tiles(house, plan)
         _add_chimney(house, plan)
         _add_door(house, plan)
-        for (c, w, h, z_s) in plan.win_backs:
-            _add_window(house, glow, plan, 'nx', (c, w, z_s, z_s + h), 0)
-        for sy in plan.sides:
+        for wi, (c, w, h, z_s) in enumerate(plan.win_backs):
+            _add_window(house, glow, plan, 'nx', (c, w, z_s, z_s + h), wi,
+                        0)
+        for si, sy in enumerate(plan.sides):
             c, w, h, z_s = plan.win_side[sy]
             _add_window(house, glow, plan, 'py' if sy > 0 else 'ny',
-                        (c, w, z_s, z_s + h), 0)
+                        (c, w, z_s, z_s + h), si + 1, 0)
         _add_lamp(house, glow, plan, 1)
         _add_steps(house, plan)
         _add_barrel(house, plan)
@@ -1222,6 +1345,7 @@ def build_house(island, seed=0):
         _add_flowerbox(house, plan)
         created.append(_finish(house, 'House', house_mats))
         created.append(_finish(glow, 'HouseGlow', glow_mats))
+        _LAST_PART_NAMES = (list(house.parts), list(glow.parts))
     except Exception:
         _remove_all(created)
         raise

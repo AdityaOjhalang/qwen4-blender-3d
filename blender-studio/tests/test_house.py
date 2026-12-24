@@ -142,6 +142,115 @@ def tris_of(ob):
     return sum(len(p.vertices) - 2 for p in ob.data.polygons)
 
 
+# ------------------------------------------------- coplanar face overlap
+def _dot3(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _cross3(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _norm3(a):
+    l = math.sqrt(_dot3(a, a))
+    return (a[0] / l, a[1] / l, a[2] / l)
+
+
+def _face_table(ob):
+    """(part index, normal, plane offset, 2D-projected corners) per face."""
+    attr = ob.data.attributes.get('nd_part')
+    mesh = ob.data
+    out = []
+    for p in mesh.polygons:
+        n = (p.normal.x, p.normal.y, p.normal.z)
+        v0 = mesh.vertices[p.vertices[0]].co
+        v0 = (v0.x, v0.y, v0.z)
+        # in-plane basis
+        u = (n[1], -n[0], 0.0)
+        if math.sqrt(_dot3(u, u)) < 1e-6:
+            u = (0.0, n[2], -n[1])
+        u = _norm3(u)
+        v = _cross3(n, u)
+        corners = []
+        for vi in p.vertices:
+            c = mesh.vertices[vi].co
+            c = (c.x, c.y, c.z)
+            corners.append((_dot3(c, u), _dot3(c, v)))
+        cs = [mesh.vertices[vi].co for vi in p.vertices]
+        cent = (sum(c.x for c in cs) / len(cs),
+                sum(c.y for c in cs) / len(cs),
+                sum(c.z for c in cs) / len(cs))
+        out.append((attr.data[p.vertices[0]].value, n, _dot3(n, v0),
+                    corners, cent))
+    return out
+
+
+def _point_in_poly(pts, x, y):
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if (yi > y) != (yj > y):
+            xhit = xi + (xj - xi) * (y - yi) / (yj - yi)
+            if x < xhit:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _polys_overlap(c1, c2):
+    """Bounding boxes first, then a 5 x 5 grid over their overlap."""
+    min1 = (min(p[0] for p in c1), min(p[1] for p in c1))
+    max1 = (max(p[0] for p in c1), max(p[1] for p in c1))
+    min2 = (min(p[0] for p in c2), min(p[1] for p in c2))
+    max2 = (max(p[0] for p in c2), max(p[1] for p in c2))
+    lo = (max(min1[0], min2[0]), max(min1[1], min2[1]))
+    hi = (min(max1[0], max2[0]), min(max1[1], max2[1]))
+    if lo[0] >= hi[0] or lo[1] >= hi[1]:
+        return False
+    for ix in range(5):
+        x = lo[0] + (hi[0] - lo[0]) * (ix + 0.5) / 5.0
+        for iy in range(5):
+            y = lo[1] + (hi[1] - lo[1]) * (iy + 0.5) / 5.0
+            if _point_in_poly(c1, x, y) and _point_in_poly(c2, x, y):
+                return True
+    return False
+
+
+def coplanar_overlaps(ob, tol=0.0003):
+    """Face pairs of different parts lying in one plane (within tol) and
+    overlapping; returns a list of (part_a, part_b, point_a)."""
+    faces = _face_table(ob)
+    buckets = {}
+    for i, f in enumerate(faces):
+        n = f[1]
+        key = (round(n[0], 2), round(n[1], 2), round(n[2], 2))
+        buckets.setdefault(key, []).append(i)
+    bad = []
+    for idxs in buckets.values():
+        for ai in range(len(idxs)):
+            for bi in range(ai + 1, len(idxs)):
+                pa, n1, d1, c1, k1 = faces[idxs[ai]]
+                pb, n2, d2, c2, k2 = faces[idxs[bi]]
+                if pa == pb:
+                    continue
+                dot = _dot3(n1, n2)
+                # "in one plane" means the normals coincide, not merely
+                # come close: a 0.01 degree turn is a different plane
+                if abs(abs(dot) - 1.0) > 1e-7:
+                    continue
+                off = abs(d1 - d2) if dot > 0.0 else abs(d1 + d2)
+                if off > tol:
+                    continue
+                if _polys_overlap(c1, c2):
+                    bad.append((pa, pb, tuple(round(c, 4) for c in n1),
+                                round(d1, 4), k1, k2))
+    return bad
+
+
 # ------------------------------------------------------------------- run it
 SIGS = {}
 DET_SNAP = None
@@ -288,6 +397,60 @@ for seed in range(6):
                       and abs(p[1] - plan.y0) <= 0.56 and p[2] < 0.2)
     check(step_bottom <= gmin - 0.02,
           f"{tag}: step bottom {step_bottom:.3f} above ground {gmin:.3f}")
+
+    # ---- no two parts may overlap in one plane (flicker in a real-time
+    # engine): every face pair of different parts is checked, within 0.3 mm
+    names_h, _names_g = house._LAST_PART_NAMES
+    bad = coplanar_overlaps(h_ob)
+    if bad:
+        from collections import Counter
+        cc = Counter(tuple(sorted((names_h[a], names_h[b])))
+                     for a, b, *_ in bad)
+        print(tag, "coplanar pairs:", cc.most_common(8))
+        seen = set()
+        for a, b, nrm, dd, k1, k2 in bad:
+            key = (names_h[a], names_h[b], nrm, dd)
+            if key not in seen:
+                seen.add(key)
+                print(tag, "  ", names_h[a], names_h[b], nrm, dd,
+                      tuple(round(c, 3) for c in k1),
+                      tuple(round(c, 3) for c in k2))
+            if len(seen) > 10:
+                break
+    check(not bad, f"{tag}: {len(bad)} coplanar overlapping face pairs, e.g. "
+          + ", ".join(f"{names_h[a]}/{names_h[b]}"
+                      for a, b, *_ in bad[:4]))
+
+    # ---- every window sill lies along its window (parallel to the wall)
+    # and is at least as wide as the window
+    groups = {}
+    pattr = h_ob.data.attributes.get('nd_part')
+    check(pattr is not None, f"{tag}: house mesh has no nd_part attribute")
+    if pattr is not None:
+        for v in h_ob.data.vertices:
+            groups.setdefault(pattr.data[v.index].value, []).append(v.index)
+        sill_parts = [i for i, nm in enumerate(names_h)
+                      if nm == 'win_sill']
+        check(len(sill_parts) == n_win,
+              f"{tag}: {len(sill_parts)} sills for {n_win} windows")
+        order = [('nx', w) for w in plan.win_backs]
+        order += [('py' if sy > 0 else 'ny', plan.win_side[sy])
+                  for sy in plan.sides]
+        for k, (wname, wspec) in enumerate(order):
+            if k >= len(sill_parts):
+                break
+            vs = [loc[i] for i in groups[sill_parts[k]]]
+            wall = house._WALLS[wname]
+            ui = 1 if wall[0] == 'x' else 0
+            oi = 0 if wall[0] == 'x' else 1
+            eu = max(p[ui] for p in vs) - min(p[ui] for p in vs)
+            eo = max(p[oi] for p in vs) - min(p[oi] for p in vs)
+            check(eu >= wspec[1] - 1e-6,
+                  f"{tag}: {wname} sill {eu:.3f} m wide, window "
+                  f"{wspec[1]:.3f} m wide")
+            check(eu > eo + 1e-6,
+                  f"{tag}: {wname} sill turned across its wall "
+                  f"({eu:.3f} along wall vs {eo:.3f} out)")
 
     # ---- bevelled edges in the wall band
     bad_ang, n_checked = right_angle_edges(h_ob, plan, hz)
