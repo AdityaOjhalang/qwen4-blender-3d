@@ -37,6 +37,17 @@ towards a petal tip -- and fall back to a neutral tone without it:
 ``grass``   grass blades: dark at the root, bright at the tip.
 ``flower``  flower petals in a ``color`` param (RGB triple), lighter and
             darker with noise.
+
+Four more kinds serve the house generator (studio/house.py); they read the
+per-point colour attribute ``nd_tint`` (RGB, around 0..2.5) that the house
+generator writes on every mesh it makes (white where a part has no tint of
+its own), so every part can carry its own colour: ``plaster``  warm cream
+wall plaster with soft mottling.
+``wood``    plank wood driven by the tint (the door colour), with grain
+            streaks and fine fibre.  ``tiles``  roof tiles driven by the
+            tint (the tile colour), with per-tile shading noise and a
+            slight sheen.  ``stone``  warm grey building stone driven by
+            the tint (per-stone variation), mottled and grainy.
 """
 
 import math
@@ -45,13 +56,16 @@ import bpy
 
 __all__ = ["make", "KINDS"]
 
-KINDS = ("ground", "rock", "water", "bark", "leaves", "grass", "flower")
+KINDS = ("ground", "rock", "water", "bark", "leaves", "grass", "flower",
+         "plaster", "wood", "tiles", "stone")
 
 # optional per-point float attributes the island generator writes
 _ATTR_DIRT = "nd_dirt"
 _ATTR_FOAM = "nd_foam"
 # optional per-point float attribute the plants generator writes
 _ATTR_TONE = "nd_tone"
+# optional per-point colour attribute the house generator writes
+_ATTR_TINT = "nd_tint"
 
 _CACHE = {}
 
@@ -141,6 +155,31 @@ def _attr(nt, name):
     node = _n(nt, 'ShaderNodeAttribute')
     node.attribute_name = name
     return node.outputs['Fac']
+
+
+def _attr_color(nt, name):
+    node = _n(nt, 'ShaderNodeAttribute')
+    node.attribute_name = name
+    return node.outputs['Color']
+
+
+def _scale_col(nt, col, fac):
+    """Colour (vector) times a scalar socket."""
+    node = _n(nt, 'ShaderNodeVectorMath')
+    node.operation = 'SCALE'
+    _link(nt, col, node.inputs[0])
+    _link(nt, fac, node.inputs['Scale'])
+    return node.outputs['Vector']
+
+
+def _tinted(nt, bsdf, col):
+    """Feed ``col`` to the base colour after multiplying by ``nd_tint``."""
+    tint = _attr_color(nt, _ATTR_TINT)
+    vm = _n(nt, 'ShaderNodeVectorMath')
+    vm.operation = 'MULTIPLY'
+    _link(nt, col, vm.inputs[0])
+    _link(nt, tint, vm.inputs[1])
+    _link(nt, vm.outputs['Vector'], bsdf.inputs['Base Color'])
 
 
 def _noise(nt, vec, scale, w, detail=4.0, roughness=0.5):
@@ -413,6 +452,97 @@ def _build_flower(nt, w, color):
     bsdf.inputs['IOR'].default_value = 1.45
 
 
+def _build_plaster(nt, w):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    n1 = _noise(nt, V, 1.5, w + 71.3, detail=3.0)
+    n2 = _noise(nt, V, 7.0, w + 72.9, detail=2.0)
+    col = _mixc(nt, _maprange(nt, n1, 0.35, 0.78, 0.0, 0.40),
+                (0.855, 0.795, 0.655), (0.700, 0.635, 0.510))
+    col = _mixc(nt, _maprange(nt, n2, 0.58, 0.88, 0.0, 0.28),
+                col, (0.600, 0.545, 0.440))
+    _tinted(nt, bsdf, col)
+    _link(nt, _maprange(nt, n2, 0.0, 1.0, 0.86, 0.95),
+          bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf,
+          _math(nt, 'ADD',
+                _math(nt, 'MULTIPLY', n1, 0.35),
+                _math(nt, 'MULTIPLY', n2, 0.65)),
+          0.012, 0.28)
+
+
+def _build_wood(nt, w):
+    """The tint drives the colour; grain modulates its brightness."""
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    tint = _attr_color(nt, _ATTR_TINT)
+    smap = _n(nt, 'ShaderNodeMapping')
+    _link(nt, V, smap.inputs['Vector'])
+    smap.inputs['Scale'].default_value = (6.5, 6.5, 0.55)
+    streak = _noise(nt, smap.outputs['Vector'], 2.1, w + 81.7, detail=3.0)
+    fine = _noise(nt, V, 15.0, w + 83.1, detail=2.0)
+    # k in about 0.62..1.22: streaks darker, fine fibre a touch more
+    k = _math(nt, 'ADD', 0.62, _math(nt, 'MULTIPLY', streak, 0.50))
+    k = _math(nt, 'MULTIPLY', k,
+              _math(nt, 'ADD', 0.82, _math(nt, 'MULTIPLY', fine, 0.36)))
+    _link(nt, _scale_col(nt, tint, k), bsdf.inputs['Base Color'])
+    _link(nt, _maprange(nt, streak, 0.0, 1.0, 0.52, 0.78),
+          bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf,
+          _math(nt, 'ADD',
+                _math(nt, 'MULTIPLY', streak, 0.65),
+                _math(nt, 'MULTIPLY', fine, 0.35)),
+          0.010, 0.35)
+
+
+def _build_tiles(nt, w):
+    """The tint is the tile colour; noise gives per-tile shading."""
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    tint = _attr_color(nt, _ATTR_TINT)
+    n1 = _noise(nt, V, 9.0, w + 91.3, detail=2.0)
+    n2 = _noise(nt, V, 2.2, w + 93.7, detail=3.0)
+    k = _math(nt, 'ADD', 0.78, _math(nt, 'MULTIPLY', n1, 0.42))
+    k = _math(nt, 'MULTIPLY', k,
+              _math(nt, 'ADD', 0.84, _math(nt, 'MULTIPLY', n2, 0.30)))
+    _link(nt, _scale_col(nt, tint, k), bsdf.inputs['Base Color'])
+    _link(nt, _maprange(nt, n1, 0.0, 1.0, 0.42, 0.72),
+          bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf, n1, 0.008, 0.30)
+
+
+def _build_stone(nt, w):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    tint = _attr_color(nt, _ATTR_TINT)
+    mottle = _noise(nt, V, 2.6, w + 101.9, detail=3.0)
+    grain = _noise(nt, V, 10.0, w + 103.3, detail=2.0)
+    base = _mixc(nt, mottle, (0.395, 0.355, 0.300), (0.600, 0.545, 0.465))
+    base = _mixc(nt, _maprange(nt, grain, 0.58, 0.86, 0.0, 0.45),
+                 base, (0.255, 0.225, 0.185))
+    k = _math(nt, 'ADD', 0.80, _math(nt, 'MULTIPLY', grain, 0.34))
+    vm = _n(nt, 'ShaderNodeVectorMath')
+    vm.operation = 'MULTIPLY'
+    _link(nt, base, vm.inputs[0])
+    _link(nt, _scale_col(nt, tint, k), vm.inputs[1])
+    _link(nt, vm.outputs['Vector'], bsdf.inputs['Base Color'])
+    _link(nt, _maprange(nt, mottle, 0.0, 1.0, 0.70, 0.92),
+          bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf,
+          _math(nt, 'ADD',
+                _math(nt, 'MULTIPLY', mottle, 0.55),
+                _math(nt, 'MULTIPLY', grain, 0.45)),
+          0.014, 0.40)
+
+
 # -------------------------------------------------------------------- make
 def make(kind, name=None, seed=0, **params):
     """Return a material of ``kind``; see the module docstring.  Raises
@@ -475,6 +605,14 @@ def make(kind, name=None, seed=0, **params):
         _build_leaves(nt, w, green)
     elif kind == 'grass':
         _build_grass(nt, w)
+    elif kind == 'plaster':
+        _build_plaster(nt, w)
+    elif kind == 'wood':
+        _build_wood(nt, w)
+    elif kind == 'tiles':
+        _build_tiles(nt, w)
+    elif kind == 'stone':
+        _build_stone(nt, w)
     else:
         _build_flower(nt, w, color)
     _CACHE[key] = mat
