@@ -12,11 +12,16 @@ nothing else.  It returns::
 where ``trunk_radius`` is the trunk radius at ground level (the root
 flare).  ``Trees`` holds 6 to 10 individual trees of two species: a
 broad-leaved tree with a slightly bent trunk that widens at the roots, 3 to
-6 visible branches and a crown of several bumpy leaf masses with leaf cards
-around them (2.5 to 4.5 m high), and a slim conifer with irregular layered
-branches (2 to 4 m high).  ``Plants`` holds 5 to 10 bushes, at least 150
-grass tufts of bent blades and at least 30 flowers in 2 or 3 colours that
-grow in groups, denser at the foot of trees, at stones and around the pond.
+6 branches and a full crown whose surface is hundreds of small pointed-oval
+leaf faces in layers around a dark inner core, pointing outward and a little
+down, with a leafy irregular outline (2.5 to 4.5 m high), and a narrow
+conifer cone of 7 to 12 tiers of drooping branches, each tier a ragged skirt
+of pointed needle fans overlapping the tier below, the trunk showing only at
+the bottom (2 to 4 m high).  ``Plants`` holds 5 to 10 low wide leaf crowns
+as bushes, at least 150 grass tufts in 4 tuft types of different height and
+density, in thick groups with open areas between, blades tapering to a point
+with lighter tips, and at least 30 flowers in 2 or 3 colours that grow in
+groups, denser at the foot of trees, at stones and around the pond.
 
 Placement rules, for every seed: every plant stands on the ground (its
 lowest part 1 to 15 cm below ``height(x, y)`` at its spot, no root hangs in
@@ -61,6 +66,21 @@ _SINK_S = (0.020, 0.080)   # small plant root sink below the ground (m)
 _FLOWER_COLORS = ((0.92, 0.70, 0.10),    # warm yellow
                   (0.88, 0.26, 0.32),    # coral red
                   (0.70, 0.52, 0.95))    # soft violet
+
+# leaf palettes per plant kind: (dark, mid, bright) RGB triples passed to
+# the ``leaves`` nature material -- broad-leaved fresh yellow-green with
+# lighter tips (one tree may turn golden), conifers darker blue-green,
+# bushes in between
+_LEAF_PAL = {
+    'broad': ((0.055, 0.150, 0.030), (0.170, 0.370, 0.075),
+              (0.430, 0.610, 0.140)),
+    'gold':  ((0.160, 0.120, 0.020), (0.430, 0.330, 0.065),
+              (0.730, 0.610, 0.150)),
+    'con':   ((0.020, 0.070, 0.055), (0.045, 0.160, 0.115),
+              (0.100, 0.280, 0.200)),
+    'bush':  ((0.040, 0.125, 0.035), (0.115, 0.295, 0.065),
+              (0.340, 0.520, 0.115)),
+}
 
 
 # ------------------------------------------------------------ small helpers
@@ -178,7 +198,7 @@ def _tree_record(site, rng, x, y, species, H):
         n_br = rng.randint(3, 6)
         bend = rng.uniform(0.08, 0.30)
     else:
-        n_br = rng.randint(4, 6)          # layers of the conifer
+        n_br = rng.randint(7, 12)          # tiers of drooping branches
         bend = rng.uniform(0.03, 0.13)
     rec = {'x': x, 'y': y, 'g': site.ground(x, y), 'species': species,
            'H': H, 'cr': _crown_radius(species, H),
@@ -204,8 +224,13 @@ def _tree_ok(site, placed, x, y, ext, gap_crown):
         return False
     if site.wet_ring(x, y, 0.55):
         return False
-    if site.boulder(x, y) or site.boulder_ring(x, y, 0.40):
+    # rings of probe points at several radii: no trunk may touch any stone,
+    # even a thin one whose surface slips between single rings
+    if site.boulder(x, y):
         return False
+    for (r, n) in ((0.25, 6), (0.40, 6), (0.62, 8)):
+        if site.boulder_ring(x, y, r, n):
+            return False
     if not site.rim_clear(x, y, _RIM_R):
         return False
     if not site.slope_ok(x, y, 0.45, _SLOPE_T):
@@ -456,7 +481,9 @@ def _plan_small(site, rng, trees, bushes):
         group_flowers(ax, ay, rng.randint(2, 3), 0.40,
                       cluster % n_col)
         cluster += 1
-    # ---- scatter: fill up the tuft count, on and off the meadow
+    # ---- scatter: fill up the tuft count, on and off the meadow.  Most
+    # seeds start a thick group of companions close by, so the grass reads
+    # in dense clumps with open areas between them
     target = rng.randint(300, 360)
     tries = 0
     while len(tufts) < target and tries < 8000:
@@ -464,8 +491,18 @@ def _plan_small(site, rng, trees, bushes):
         a = rng.uniform(0.0, 2.0 * math.pi)
         rho = 0.55 + rng.random() * 6.3
         x, y = rho * math.cos(a), rho * math.sin(a)
-        if ok_site(x, y, 0.26):
-            add_tuft(x, y)
+        if not ok_site(x, y, 0.30):
+            continue
+        add_tuft(x, y)
+        if rng.random() < 0.85:
+            for _ in range(rng.randint(4, 7)):
+                aa = rng.uniform(0.0, 2.0 * math.pi)
+                rr = rng.uniform(0.10, 0.22)
+                x2, y2 = x + rr * math.cos(aa), y + rr * math.sin(aa)
+                if ok_site(x2, y2, 0.15):
+                    add_tuft(x2, y2)
+                if len(tufts) >= target:
+                    break
     # ---- scatter flowers: next to a flower of the same colour, so every
     # flower grows in a group of its colour
     target_f = max(40, len(flowers) + 6)
@@ -595,49 +632,115 @@ def _add_blob(rng, c, r, axis_xy, nlon=7, nlat=4, noise=0.26, zsq=0.85,
     return verts, faces, tones
 
 
-def _add_card(mesh, rng, base, normal, size, tone, mat):
-    """One leaf card: a single open quad, normal along ``normal``."""
-    nx, ny, nz = normal
-    if abs(nz) < 0.9:
-        ref = (0.0, 0.0, 1.0)
-    else:
-        ref = (1.0, 0.0, 0.0)
-    ux = ny * ref[2] - nz * ref[1]
-    uy = nz * ref[0] - nx * ref[2]
-    uz = nx * ref[1] - ny * ref[0]
-    ul = math.hypot(ux, uy, uz) or 1.0
-    ux, uy, uz = ux / ul, uy / ul, uz / ul
-    vx = ny * uz - nz * uy
-    vy = nz * ux - nx * uz
-    vz = nx * uy - ny * ux
-    an = rng.uniform(0.0, 2.0 * math.pi)
-    pts = []
-    for k in range(4):
-        th = an + k * math.pi / 2.0 + rng.uniform(-0.25, 0.25)
-        rr = size * rng.uniform(0.55, 1.0)
-        pts.append((base[0] + ux * math.cos(th) * rr
-                    + vx * math.sin(th) * rr,
-                    base[1] + uy * math.cos(th) * rr
-                    + vy * math.sin(th) * rr,
-                    base[2] + uz * math.cos(th) * rr
-                    + vz * math.sin(th) * rr))
-    flist = _sheet_orient(pts, [(0, 1, 2, 3)], normal)
-    mesh.add(pts, flist, mat, [tone] * 4)
+def _unit(v):
+    nl = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if nl < 1e-12:
+        return (0.0, 0.0, 1.0)
+    return (v[0] / nl, v[1] / nl, v[2] / nl)
 
 
-def _add_blob_cards(mesh, rng, c, r, axis_xy, mat, n, size_max=0.14,
-                    zc_max=1.0):
-    """n leaf cards floating close around a leaf mass."""
-    for _ in range(n):
-        zc = rng.uniform(-0.30, zc_max)
-        rh = math.sqrt(max(0.0, 1.0 - zc * zc))
-        th = rng.uniform(0.0, 2.0 * math.pi)
-        d = (rh * math.cos(th), rh * math.sin(th), zc)
-        base = (c[0] + d[0] * r * 0.96, c[1] + d[1] * r * 0.96,
-                c[2] + d[2] * r * 0.96)
-        size = rng.uniform(0.09, size_max)
-        tone = _tone_around(c, axis_xy, base)
-        _add_card(mesh, rng, base, d, size, tone, mat)
+def _cross3(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _leaf_geom(base, axis, size, wfac):
+    """One leaf: a pointed-oval kite of two triangles, root at ``base``,
+    tip along ``axis``, widest at 45 percent of the length and folded
+    slightly along its length so it is not a flat card.  Returns the four
+    vertices and the one quad face."""
+    ax = _unit(axis)
+    ref = (0.0, 0.0, 1.0) if abs(ax[2]) < 0.92 else (1.0, 0.0, 0.0)
+    w = _unit(_cross3(ref, ax))
+    nrm = _cross3(ax, w)
+    half = size * wfac
+    fold = size * 0.12
+    mx = base[0] + ax[0] * 0.45 * size
+    my = base[1] + ax[1] * 0.45 * size
+    mz = base[2] + ax[2] * 0.45 * size
+    pts = [base,
+           (mx - w[0] * half + nrm[0] * fold,
+            my - w[1] * half + nrm[1] * fold,
+            mz - w[2] * half + nrm[2] * fold),
+           (mx + w[0] * half + nrm[0] * fold,
+            my + w[1] * half + nrm[1] * fold,
+            mz + w[2] * half + nrm[2] * fold),
+           (base[0] + ax[0] * size,
+            base[1] + ax[1] * size,
+            base[2] + ax[2] * size)]
+    flist = _sheet_orient(pts, [(0, 1, 3, 2)], nrm)
+    return pts, flist
+
+
+def _add_leaf(mesh, base, axis, size, wfac, tone0, tone1, mat):
+    """One leaf face with its own two tones (root darker, tip lighter)."""
+    pts, flist = _leaf_geom(base, axis, size, wfac)
+    tm = tone0 + 0.35 * (tone1 - tone0)
+    mesh.add(pts, flist, mat, [tone0, tm, tm, tone1])
+
+
+def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac):
+    """Hundreds of leaf faces on a lumpy ellipsoid shell around ``c``, in
+    three layers (outer, mid, inner) so no flat face of the inside shows
+    from outside.  Every leaf points outward and a little down; the shell
+    radius is noise-perturbed for a leafy outline and a few gaps are left
+    where a second noise field peaks.  Returns (verts, faces, tones)."""
+    verts = []
+    faces = []
+    tones = []
+    lumps = []
+    for _ in range(4):
+        v = _unit((rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0),
+                   rng.gauss(0.0, 1.0)))
+        lumps.append((v, rng.uniform(1.6, 3.4), rng.uniform(0.05, 0.09),
+                      rng.uniform(0.0, 2.0 * math.pi)))
+    gaps = []
+    for _ in range(2):
+        gaps.append((_unit((rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0),
+                            rng.gauss(0.0, 1.0))),
+                     rng.uniform(2.0, 3.0), rng.uniform(0.0, 2.0 * math.pi)))
+    n_out = int(n_leaf * 0.55)
+    n_mid = int(n_leaf * 0.30)
+    shells = ((1.00, n_out, 1.0),
+              (0.80, n_mid, 0.78),
+              (0.62, n_leaf - n_out - n_mid, 0.60))
+    for (sf, cnt, dim) in shells:
+        for _ in range(cnt):
+            z = rng.uniform(-0.90, 1.0)
+            lam = rng.uniform(0.0, 2.0 * math.pi)
+            rh = math.sqrt(max(0.0, 1.0 - z * z))
+            dx, dy, dz = rh * math.cos(lam), rh * math.sin(lam), z
+            lf = 1.0
+            for (v, fr, am, ph) in lumps:
+                lf += am * math.sin(fr * (dx * v[0] + dy * v[1]
+                                          + dz * v[2]) + ph)
+            lf = 0.80 if lf < 0.80 else (1.15 if lf > 1.15 else lf)
+            gv = 0.0
+            for (v, fr, ph) in gaps:
+                gv += math.sin(fr * (dx * v[0] + dy * v[1] + dz * v[2])
+                               + ph)
+            if gv > 1.30 or rng.random() < 0.03:
+                continue
+            rad = R * lf * sf
+            base = (c[0] + dx * rad, c[1] + dy * rad, c[2] + dz * rad * zs)
+            axd = _unit((dx + rng.uniform(-0.22, 0.22),
+                         dy + rng.uniform(-0.22, 0.22),
+                         -0.30 + rng.uniform(-0.25, 0.25)))
+            size = rng.uniform(size_lo, size_hi)
+            t = _tone_around(c, axis_xy, base)
+            if sf < 0.9:
+                t *= 0.75
+            t0 = 0.08 + 0.62 * t
+            t1 = min(1.0, t0 + 0.30)
+            pts, flist = _leaf_geom(base, axd, size, wfac)
+            i0 = len(verts)
+            verts.extend(pts)
+            for f in flist:
+                faces.append(tuple(i0 + i for i in f))
+            tm = t0 + 0.35 * (t1 - t0)
+            tones.extend([t0 * dim, tm * dim, tm * dim, t1 * dim])
+    return verts, faces, tones
 
 
 def _add_tube(rng, pts, radii, sides):
@@ -725,7 +828,7 @@ def _add_trunk(mesh, rng, site, rec, mat, n=7):
     the bottom ring sunk per-vertex into the ground (no root hangs)."""
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
     broad = rec['species'] == 'broad'
-    Ht = 0.68 * H if broad else 0.97 * H
+    Ht = 0.68 * H if broad else 0.82 * H
     sink = rec['sink']
     tr0, Rf = rec['tr'], rec['Rf']
     spine = _spine_factory(rec, Ht)
@@ -787,7 +890,7 @@ def _add_trunk(mesh, rng, site, rec, mat, n=7):
 
 def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
-    cr, ext = rec['cr'], rec['ext']
+    cr = rec['cr']
     Ht = 0.68 * H
     _add_trunk(mesh, rng, site, rec, m_bark)
     spine = _spine_factory(rec, Ht)
@@ -797,8 +900,8 @@ def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
         return (tr0 + (0.040 - tr0) * (zr / Ht) ** 1.1) \
             + (Rf - tr0) * math.exp(-zr / 0.16)
 
-    # visible branches, spread around the trunk with the golden angle
-    tips = []
+    # branches, spread around the trunk with the golden angle; the crown
+    # grows over them and hides most of their length
     n_br = rec['n_br']
     lim = 0.52 * cr + 0.08
     for k in range(n_br):
@@ -820,148 +923,128 @@ def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
         sc = min(1.2, max(0.7, H / 3.5))
         _add_tube_to(mesh, rng, [p0, p1, p2],
                      [0.050 * sc, 0.030 * sc, 0.013 * sc], 6, m_bark)
-        tips.append((p2, a))
-    # crown: a top mass over the spine (its fixed top pole lands exactly
-    # on H) plus one bumpy mass per branch tip, with leaf cards around
-    r_top = cr * rng.uniform(0.42, 0.55)
-    top = spine(1.0)
-    c_top = (top[0], top[1], g + H - 0.85 * r_top)
-    bv, bf, bt = _add_blob(rng, c_top, r_top, (x, y), fix_top=True)
+    # the crown: one blended leaf mass on a lumpy shell, a dark core
+    # inside so no gap shows a flat face, and a leader over the spine top
+    R = 0.78 * cr
+    top = spine(0.97)
+    c = (top[0], top[1], g + 0.66 * H)
+    bv, bf, bt = _add_crown(rng, c, R, 1.05, (x, y),
+                            int(1250 * R * R), 0.16, 0.24, 0.30)
     mesh.add(bv, bf, m_leaf, bt)
-    _add_blob_cards(mesh, rng, c_top, r_top, (x, y), m_leaf,
-                    rng.randint(15, 20), size_max=0.12, zc_max=0.30)
-    for k in range(2):
-        t_mid = 0.72 + 0.14 * k
-        c_mid = spine(t_mid)
-        a = rec['bend_a'] + 1.7 + k * 2.6
-        r_m = cr * rng.uniform(0.36, 0.46)
-        c_mid = (c_mid[0] + math.cos(a) * 0.30 * cr,
-                 c_mid[1] + math.sin(a) * 0.30 * cr,
-                 c_mid[2] + 0.10 * cr)
-        bv, bf, bt = _add_blob(rng, c_mid, r_m, (x, y))
-        mesh.add(bv, bf, m_leaf, bt)
-        _add_blob_cards(mesh, rng, c_mid, r_m, (x, y), m_leaf,
-                        rng.randint(14, 18), size_max=0.15)
-    for (p2, a) in tips:
-        r_b = cr * rng.uniform(0.34, 0.42)
-        r_b = min(max(r_b, 0.24), 0.52)
-        c = (p2[0] + math.cos(a) * 0.04, p2[1] + math.sin(a) * 0.04,
-             p2[2] + 0.04)
-        d = math.hypot(c[0] - x, c[1] - y)
-        if d > lim:
-            s = lim / d
-            c = (x + (c[0] - x) * s, y + (c[1] - y) * s, c[2])
-        bv, bf, bt = _add_blob(rng, c, r_b, (x, y))
-        mesh.add(bv, bf, m_leaf, bt)
-        _add_blob_cards(mesh, rng, c, r_b, (x, y), m_leaf,
-                        rng.randint(18, 24), size_max=0.15)
+    cv, cf, ct = _add_blob(rng, c, 0.18 * R, (x, y), nlon=8, nlat=4,
+                           noise=0.22)
+    mesh.add(cv, cf, m_leaf, [0.10] * len(ct))
+    apex = spine(1.0)
+    _add_leaf(mesh, (apex[0], apex[1], g + H - 0.40), (0.0, 0.0, 1.0),
+              0.40, 0.30, 0.75, 1.0, m_leaf)
+    _add_leaf(mesh, (apex[0] + 0.06, apex[1], g + H - 0.36),
+              (0.35, 0.20, 0.90), 0.38, 0.30, 0.70, 1.0, m_leaf)
 
 
 def _add_conifer(mesh, rng, site, rec, m_bark, m_leaf):
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
     cr = rec['cr']
-    Ht = 0.97 * H
+    Ht = 0.82 * H      # the trunk stops inside the cone
     _add_trunk(mesh, rng, site, rec, m_bark, n=6)
     spine = _spine_factory(rec, Ht)
-    # the slim top spike above the trunk cap
-    top = spine(1.0)
-    base = spine(0.93)
-    _add_tube_to(mesh, rng, [base, (top[0], top[1], g + H)],
-                 [0.030, 0.004], 5, m_bark)
-    # irregular layered branches: every layer a different count, reach,
-    # droop and spin, the layers shrinking towards the top
-    n_lay = rec['n_br']
-    z0, z1 = 0.38 * H, 0.90 * H
-    for k in range(n_lay):
-        f = k / max(1, n_lay - 1)
-        zk = g + z0 + (z1 - z0) * f + rng.uniform(-0.02, 0.02) * H
-        taper = 1.0 - 0.55 * f
+    # a narrow cone: 7 to 12 tiers of drooping branch stubs, each tier a
+    # ragged skirt of pointed needle fans that overlap the tier below
+    Rmax = 0.85 * cr
+    n_t = rec['n_br']
+    z0, z1 = 0.32 * H, 0.88 * H
+    sc = min(1.2, max(0.7, H / 3.0))
+    for k in range(n_t):
+        f = k / max(1, n_t - 1)
+        zk = g + z0 + (z1 - z0) * f + rng.uniform(-0.015, 0.015) * H
+        taper = (1.0 - f) ** 0.85
+        rk = max(0.10, Rmax * taper * rng.uniform(0.85, 1.10))
         a0 = rng.uniform(0.0, 2.0 * math.pi)
-        n_b = rng.randint(6, 7)
-        sc = min(1.2, max(0.7, H / 3.0))
-        for j in range(n_b):
-            a = a0 + 2.0 * math.pi * j / n_b + rng.uniform(-0.35, 0.35)
+        n_s = rng.randint(5, 6)
+        c = spine((zk - g) / Ht)
+        droop = rk * 0.30 + 0.05
+        for j in range(n_s):
+            a = a0 + 2.0 * math.pi * j / n_s + rng.uniform(-0.30, 0.30)
             dx, dy = math.cos(a), math.sin(a)
-            L = cr * taper * rng.uniform(0.55, 0.85)
-            droop = L * rng.uniform(0.10, 0.35)
-            c = spine((zk - g) / Ht)
             p0 = (c[0] - dx * 0.03, c[1] - dy * 0.03, zk)
-            p1 = (p0[0] + dx * 0.55 * L, p0[1] + dy * 0.55 * L,
-                  p0[2] - 0.35 * droop)
-            p2 = (p0[0] + dx * L, p0[1] + dy * L, p0[2] - droop)
+            p1 = (c[0] + dx * 0.55 * rk, c[1] + dy * 0.55 * rk,
+                  zk - 0.22 * droop)
+            p2 = (c[0] + dx * rk, c[1] + dy * rk, zk - droop)
             _add_tube_to(mesh, rng, [p0, p1, p2],
-                         [0.035 * sc, 0.020 * sc, 0.010 * sc], 5, m_bark)
-            # leaf cards hugging the branch, denser towards the tip
-            for (s, tone) in ((0.45, 0.50), (0.70, 0.68), (1.0, 0.92)):
-                bx = p0[0] + (p2[0] - p0[0]) * s + rng.uniform(-0.025, 0.025)
-                by = p0[1] + (p2[1] - p0[1]) * s + rng.uniform(-0.025, 0.025)
-                bz = p0[2] + (p2[2] - p0[2]) * s - 0.02
-                d = (dx * 0.6 + rng.uniform(-0.6, 0.6),
-                     dy * 0.6 + rng.uniform(-0.6, 0.6),
-                     rng.uniform(0.3, 1.0))
-                dl = math.hypot(*d) or 1.0
-                _add_card(mesh, rng, (bx, by, bz),
-                          (d[0] / dl, d[1] / dl, d[2] / dl),
-                          rng.uniform(0.10, 0.15),
-                          _clamp01(tone + rng.uniform(-0.08, 0.08)),
-                          m_leaf)
-            # and a bumpy mass at most tips, so the layer reads as foliage
-            if rng.random() < 0.70:
-                r_b = rng.uniform(0.10, 0.16)
-                c2 = (p2[0], p2[1], p2[2] + 0.02)
-                bv, bf, bt = _add_blob(rng, c2, r_b, (x, y), noise=0.25)
-                mesh.add(bv, bf, m_leaf, bt)
+                         [0.026 * sc, 0.015 * sc, 0.007 * sc], 4, m_bark)
+            # needle fans: a ragged skirt of pointed needles along the
+            # stub, mixed up- and down-tilted, long enough to overlap the
+            # tier below
+            n_need = rng.randint(16, 20)
+            for q in range(n_need):
+                s = (q + rng.uniform(0.0, 1.0)) / n_need
+                bx = p0[0] + (p2[0] - p0[0]) * s + rng.uniform(-0.02, 0.02)
+                by = p0[1] + (p2[1] - p0[1]) * s + rng.uniform(-0.02, 0.02)
+                bz = p0[2] + (p2[2] - p0[2]) * s + rng.uniform(-0.01, 0.01)
+                up = 0.50 if rng.random() < 0.35 else -0.90
+                axd = _unit((dx * 0.9 + rng.uniform(-0.4, 0.4),
+                             dy * 0.9 + rng.uniform(-0.4, 0.4),
+                             up + rng.uniform(-0.20, 0.20)))
+                size = rng.uniform(0.18, 0.28) * (0.60 + 0.40 * (1.0 - f))
+                t = _clamp01(0.20 + 0.45 * (1.0 - f) + 0.25 * s
+                             + rng.uniform(-0.06, 0.06))
+                _add_leaf(mesh, (bx, by, bz), axd, size, 0.22,
+                          t * 0.75, min(1.0, t + 0.30), m_leaf)
+    # the pointed top: a few needles around the apex and a leader whose
+    # tip lands exactly on H
+    apex = spine(1.0)
+    for _ in range(5):
+        a = rng.uniform(0.0, 2.0 * math.pi)
+        dx, dy = math.cos(a), math.sin(a)
+        _add_leaf(mesh, (apex[0] + dx * 0.03, apex[1] + dy * 0.03,
+                         g + H - 0.16),
+                  _unit((dx * 0.5, dy * 0.5, 0.9)), 0.13, 0.20,
+                  0.45, 0.85, m_leaf)
+    _add_leaf(mesh, (apex[0], apex[1], g + H - 0.14), (0.0, 0.0, 1.0),
+              0.14, 0.26, 0.50, 1.0, m_leaf)
 
 
 def _add_bush(mesh, rng, rec, m_leaf):
     x, y, g = rec['x'], rec['y'], rec['g']
     sink = rec['sink']
-    n = rec['n']
-    r0 = rec['r0']
-    # blob centres: the first over the spot, the others around it
-    centers = [(x, y, g + 0.9 * r0)]
-    radii = [r0]
-    for k in range(1, n):
-        a = rec['spin'] + k * 2.399963 + rng.uniform(-0.4, 0.4)
-        d = rng.uniform(0.12, 0.22)
-        r_k = max(0.18, r0 * (1.0 - 0.18 * k) * rng.uniform(0.8, 1.1))
-        centers.append((x + d * math.cos(a), y + d * math.sin(a),
-                        g + 0.9 * r_k))
-        radii.append(r_k)
-    # build every mass, then sink the whole bush until its lowest vertex
-    # is 3 to 9 cm below the ground (no part of it floats)
-    parts = []
-    minz = 1e9
-    for (c, r) in zip(centers, radii):
-        bv, bf, bt = _add_blob(rng, c, r, (x, y))
-        parts.append((bv, bf, bt))
-        for v in bv:
-            minz = min(minz, v[2])
+    # a low wide leaf crown, then sunk until its lowest vertex is 3 to 9
+    # cm below the ground (no part of it floats)
+    R = 1.35 * rec['r0']
+    c = (x, y, g + 0.45 * R + 0.10)
+    bv, bf, bt = _add_crown(rng, c, R, 0.70, (x, y),
+                            int(1400 * R * R + 200), 0.08, 0.13, 0.34)
+    minz = min((v[2] for v in bv), default=g)
     dz = (g - sink) - minz
-    for (bv, bf, bt) in parts:
-        sv = [(v[0], v[1], v[2] + dz) for v in bv]
-        mesh.add(sv, bf, m_leaf, bt)
-    # leaf cards around the masses, none dipping far below the ground
-    for (c, r) in zip(centers, radii):
-        cs = (c[0], c[1], c[2] + dz)
-        for _ in range(rng.randint(5, 8)):
-            zc = rng.uniform(-0.15, 1.0)
-            rh = math.sqrt(max(0.0, 1.0 - zc * zc))
-            th = rng.uniform(0.0, 2.0 * math.pi)
-            d = (rh * math.cos(th), rh * math.sin(th), zc)
-            base = (cs[0] + d[0] * r * 0.97, cs[1] + d[1] * r * 0.97,
-                    cs[2] + d[2] * r * 0.97)
-            size = rng.uniform(0.08, 0.12)
-            tone = _tone_around(cs, (x, y), base)
-            _add_card(mesh, rng, base, d, size, tone, m_leaf)
+    mesh.add([(v[0], v[1], v[2] + dz) for v in bv], bf, m_leaf, bt)
 
 
 def _add_tuft(mesh, rng, rec, m_grass):
-    """One grass tuft: 4 to 7 bent blades sharing a single root vertex,
-    sunk below the ground."""
+    """One grass tuft of 4 to 11 bent blades sharing a single root vertex,
+    sunk below the ground.  Four tuft types of different height, blade
+    count, width and spread; every blade tapers to a point and bends, and
+    its tip carries the lightest tone."""
     x, y, g = rec['x'], rec['y'], rec['g']
     zr = g - rec['sink']
-    n_b = rng.randint(5, 8)
+    kind = rng.randint(0, 3)
+    if kind == 0:                      # tall and dense
+        n_b = rng.randint(9, 11)
+        L = rng.uniform(0.20, 0.30)
+        w0 = rng.uniform(0.024, 0.032)
+        spread = 0.80
+    elif kind == 1:                    # medium
+        n_b = rng.randint(7, 9)
+        L = rng.uniform(0.16, 0.24)
+        w0 = rng.uniform(0.022, 0.030)
+        spread = 0.95
+    elif kind == 2:                    # short and open
+        n_b = rng.randint(5, 6)
+        L = rng.uniform(0.13, 0.20)
+        w0 = rng.uniform(0.020, 0.028)
+        spread = 1.15
+    else:                              # thin, tall and sparse
+        n_b = rng.randint(4, 5)
+        L = rng.uniform(0.18, 0.28)
+        w0 = rng.uniform(0.015, 0.022)
+        spread = 0.70
     verts = [(x, y, zr)]
     faces = []
     tones = [0.05]
@@ -969,13 +1052,12 @@ def _add_tuft(mesh, rng, rec, m_grass):
         phi = 2.0 * math.pi * k / n_b + rng.uniform(-0.5, 0.5)
         dx, dy = math.cos(phi), math.sin(phi)
         px, py = -dy, dx
-        Lb = rng.uniform(0.14, 0.26)
-        w0 = rng.uniform(0.022, 0.032)
+        Lb = L * rng.uniform(0.80, 1.15)
 
         def P(s, sgn):
-            reach = Lb * (0.78 * s - 0.16 * s * s)
-            h = Lb * (1.05 * s - 0.45 * s * s)
-            w = w0 * (1.0 - 0.72 * s)
+            reach = Lb * spread * (0.70 * s - 0.16 * s * s)
+            h = Lb * (1.10 * s - 0.50 * s * s)
+            w = w0 * (1.0 - 0.80 * s)
             return (x + dx * reach + px * w * sgn,
                     y + dy * reach + py * w * sgn,
                     zr + h)
@@ -1156,31 +1238,42 @@ def build_plants(island, seed=0):
     plan = _plan_all(site, rng)
     colors = plan['colors']
     m_bark = nature_mats.make('bark', seed=seed)
-    m_leaf = nature_mats.make('leaves', seed=seed)
+    m_leaf = {}
+    for key in ('broad', 'gold', 'con', 'bush'):
+        m_leaf[key] = nature_mats.make(
+            'leaves', seed=seed, name=f"nature_leaves_{key}_{seed}",
+            green=_LEAF_PAL[key])
     m_grass = nature_mats.make('grass', seed=seed)
     m_flower = {}
     for f in plan['flowers']:
         if f['ci'] not in m_flower:
             m_flower[f['ci']] = nature_mats.make('flower', seed=seed,
                                                  color=colors[f['ci']])
+    # one broad-leaved tree may be turning golden
+    broads = [i for i, r in enumerate(plan['trees'])
+              if r['species'] == 'broad']
+    golden = rng.choice(broads) if (broads and rng.random() < 0.65) else -1
     mesh_t = _MeshBuf()
     mesh_p = _MeshBuf()
     created = []
     try:
-        for rec in plan['trees']:
+        for i, rec in enumerate(plan['trees']):
             if rec['species'] == 'broad':
-                _add_broad_tree(mesh_t, rng, site, rec, m_bark, m_leaf)
+                _add_broad_tree(mesh_t, rng, site, rec, m_bark,
+                                m_leaf['gold' if i == golden else 'broad'])
             else:
-                _add_conifer(mesh_t, rng, site, rec, m_bark, m_leaf)
+                _add_conifer(mesh_t, rng, site, rec, m_bark, m_leaf['con'])
         for rec in plan['bushes']:
-            _add_bush(mesh_p, rng, rec, m_leaf)
+            _add_bush(mesh_p, rng, rec, m_leaf['bush'])
         for rec in plan['tufts']:
             _add_tuft(mesh_p, rng, rec, m_grass)
         for rec in plan['flowers']:
             _add_flower(mesh_p, rng, rec, m_grass, m_flower[rec['ci']])
-        trees = _finalize("Plants_Trees", mesh_t, [m_bark, m_leaf])
+        trees = _finalize("Plants_Trees", mesh_t,
+                          [m_bark, m_leaf['broad'], m_leaf['gold'],
+                           m_leaf['con']])
         created.append(trees)
-        slots = [m_leaf, m_grass]
+        slots = [m_leaf['bush'], m_grass]
         for ci in sorted(m_flower):
             slots.append(m_flower[ci])
         plants = _finalize("Plants_Ground", mesh_p, slots)

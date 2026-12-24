@@ -51,7 +51,7 @@ Rules that changed on the way:
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
-| 1.8a Trees and plants | try 1 failed on looks, fix running | 1 | 34 | 481 of 482 |
+| 1.8a Trees and plants | tries 1 and 2 failed on looks, last fix running | 2 | 50 | 482 of 482 |
 | 1.8b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -107,6 +107,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![First trees and plants](docs/18-plants-try1.png)
 
 *Trees and plants, try 1. The placement is right, but the leaves look like boulders and the conifers like poles with balls. Camera and light by the judge.*
+
+![Trees and plants after the first fix](docs/19-plants-fix1.png)
+
+*The same view after fix 1. Real leaves, fir shapes and varied grass. Still wrong: tufts float above the tree tops, the trunks end in a stump, and the crowns are hollow. All number checks passed, so only looking at the picture showed this.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 

@@ -6,12 +6,14 @@ the tree, bush, tuft and flower counts and the two species with their
 heights and individuality; the grounding of every single plant (lowest
 part 1 to 15 cm below height(x, y)); every trunk placement rule (origin,
 house site, path, water, boulders, rim, trunk spacing, crowns measured on
-the mesh); branch and leaf-mass counts per tree and the leafy (bumpy)
-outlines; the meadow, water, path and stone rules for every plant; the
-flower colours and groups; the clustering at trees, stones and the pond;
-the triangle budget; mesh hygiene (UVMap, zero-area and doubled faces and
-vertices, outward normals on closed parts, applied transforms);
-determinism; and the scene and the island being untouched.
+the mesh); the leaf faces of every crown (hundreds of small open leaf
+faces per broad-leaved crown and per bush, needle fans on every conifer)
+and the drooping branch tiers of the conifers; the meadow, water, path and
+stone rules for every plant; the flower colours and groups; the clustering
+at trees, stones and the pond; the triangle budget; mesh hygiene (UVMap,
+zero-area and doubled faces and vertices, outward normals on closed parts,
+applied transforms); determinism; and the scene and the island being
+untouched.
 """
 
 import math
@@ -322,7 +324,7 @@ def test_seed(seed):
 
     # ---- triangle budget
     tris = tris_of(pl['trees']) + tris_of(pl['plants'])
-    check(tris <= 60000, f"{label}: {tris} triangles (limit 60000)")
+    check(tris <= 58000, f"{label}: {tris} triangles (limit 58000)")
 
     # ---- mesh hygiene
     comps_t = components(pl['trees'].data)
@@ -423,26 +425,23 @@ def test_seed(seed):
                   f"{label}: broad tree {k} has {len(branches)} branch "
                   "parts (needs 3..6, plan says "
                   f"{t['n_br']})")
-            masses = [c for c in mine if c['closed'] and c['nv'] >= 23
-                      and c['minz'] > g + 0.4]
-            check(len(masses) >= 3,
-                  f"{label}: broad tree {k} crown has {len(masses)} leaf "
-                  "masses (needs >= 3)")
-            for c in masses:
-                ds = [math.dist(q, (c['cx'], c['cy'], c['cz']))
-                      for q in c['pts']]
-                m = sum(ds) / len(ds)
-                sd = math.sqrt(sum((d - m) ** 2 for d in ds) / len(ds))
-                check(sd / m >= 0.08,
-                      f"{label}: leaf mass of tree {k} is too smooth "
-                      f"(radial CV {sd / m:.3f})")
-            cards = [c for c in mine if not c['closed'] and c['nv'] <= 4]
-            check(len(cards) >= 25,
-                  f"{label}: broad tree {k} has {len(cards)} leaf cards "
-                  "(needs >= 25)")
+            # the crown surface: hundreds of small open leaf faces, and
+            # they must reach out into a wide leafy crown
+            leaves = [c for c in mine if not c['closed'] and c['nv'] <= 4
+                      and c['minz'] > g + 0.30]
+            check(len(leaves) >= 300,
+                  f"{label}: broad tree {k} crown has {len(leaves)} leaf "
+                  "faces (needs >= 300)")
+            lr = 0.0
+            for c in leaves:
+                for (vx, vy, _vz) in c['pts']:
+                    lr = max(lr, math.hypot(vx - x, vy - y))
+            check(lr >= 0.55 * t['cr'],
+                  f"{label}: broad tree {k} crown reaches only {lr:.2f} m "
+                  f"(needs >= {0.55 * t['cr']:.2f})")
         else:
             branches = [c for c in mine if c['closed'] and c['nv'] <= 17
-                        and c['minz'] > g + 0.45]
+                        and c['minz'] > g + 0.25]
             check(len(branches) >= 12,
                   f"{label}: conifer {k} has {len(branches)} branch parts "
                   "(needs >= 12)")
@@ -458,10 +457,11 @@ def test_seed(seed):
                       f"{label}: conifer {k} branches not layered over "
                       f"the height ({max(zs) - min(zs):.2f} vs "
                       f"{0.35 * H:.2f})")
-            cards = [c for c in mine if not c['closed'] and c['nv'] <= 4]
-            check(len(cards) >= 25,
-                  f"{label}: conifer {k} has {len(cards)} leaf cards "
-                  "(needs >= 25)")
+            # the tiers: ragged skirts of pointed needle fans
+            needles = [c for c in mine if not c['closed'] and c['nv'] <= 4]
+            check(len(needles) >= 150,
+                  f"{label}: conifer {k} has {len(needles)} needle faces "
+                  "(needs >= 150)")
     # every tree a different individual (planned heights, 0.18 m apart by
     # construction; the mesh heights above carry small geometric noise)
     hs = sorted(t['H'] for t in trees)
@@ -528,6 +528,13 @@ def test_seed(seed):
         low = min((pverts[i][2] for i in idx), default=1e9)
         check(g - 0.15 <= low <= g - 0.005,
               f"{label}: bush lowest part {low:.3f} vs ground {g:.3f}")
+        # the bush surface: a low wide crown of many small leaf faces
+        leaves = [c for c in comps_p
+                  if not c['closed'] and c['nv'] <= 4
+                  and math.hypot(c['cx'] - x, c['cy'] - y) < 0.9]
+        check(len(leaves) >= 120,
+              f"{label}: bush at ({x:.2f},{y:.2f}) has "
+              f"{len(leaves)} leaf faces (needs >= 120)")
 
     # ---- flowers: 2 or 3 colours, growing in groups
     cis = {f['ci'] for f in flowers}
@@ -581,6 +588,23 @@ def test_mats():
               f"material {kind} looks empty")
     m = nature_mats.make('flower', seed=99, color=(0.9, 0.5, 0.2))
     check(m is not None and m.use_nodes, "flower material looks empty")
+    m = nature_mats.make('leaves', seed=99,
+                         green=((0.1, 0.2, 0.03), (0.2, 0.4, 0.1),
+                                (0.4, 0.6, 0.2)))
+    check(m is not None and m.use_nodes,
+          "leaves material with a green palette looks empty")
+    try:
+        nature_mats.make('leaves', seed=99,
+                         green=((0.1, 0.2), (0.2, 0.4, 0.1),
+                                (0.4, 0.6, 0.2)))
+        check(False, "leaves accepted a green triple of the wrong size")
+    except ValueError:
+        pass
+    try:
+        nature_mats.make('ground', seed=99, green=(0.1, 0.2, 0.03))
+        check(False, "ground accepted a green param")
+    except ValueError:
+        pass
     try:
         nature_mats.make('flower', seed=99, bogus=1)
         check(False, "flower accepted an unknown param")

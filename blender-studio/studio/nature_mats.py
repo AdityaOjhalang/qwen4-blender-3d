@@ -29,8 +29,11 @@ the optional per-point attribute ``nd_tone`` (0..1) when the mesh carries
 it -- brighter towards the top and outside of a crown, up a grass blade,
 towards a petal tip -- and fall back to a neutral tone without it:
 ``bark``    warm brown trunk and branch bark with vertical streaks.
-``leaves``  stylised leaf masses and cards: deep shaded green inside and
-            below, bright yellow-green on top and outside, noisy variation.
+``leaves``  stylised leaf faces: deep shaded green inside and
+            below, bright on top and outside, noisy variation.  Takes one
+            optional param ``green``: three RGB triples (dark, mid,
+            bright) for the palette, so broad-leaved trees, a golden tree,
+            conifers and bushes can differ.
 ``grass``   grass blades: dark at the root, bright at the tip.
 ``flower``  flower petals in a ``color`` param (RGB triple), lighter and
             darker with noise.
@@ -350,7 +353,7 @@ def _build_bark(nt, w):
           0.012, 0.45)
 
 
-def _build_leaves(nt, w):
+def _build_leaves(nt, w, green=None):
     V = _coords(nt)
     bsdf = _bsdf(nt)
     tone = _attr(nt, _ATTR_TONE)
@@ -359,13 +362,15 @@ def _build_leaves(nt, w):
     dark = (0.035, 0.100, 0.030)
     mid = (0.085, 0.235, 0.055)
     bright = (0.280, 0.460, 0.100)
+    if green is not None:
+        dark, mid, bright = green
     col = _mixc(nt, tone, dark, mid)
     col = _mixc(nt, _maprange(nt, tone, 0.55, 0.95, 0.0, 0.85),
                 col, bright)
     col = _mixc(nt, _math(nt, 'MULTIPLY', n2, 0.30), col,
-                (0.140, 0.320, 0.070))
+                tuple(min(1.0, c * 1.45 + 0.02) for c in mid))
     col = _mixc(nt, _math(nt, 'MULTIPLY', n1, 0.25), col,
-                (0.060, 0.170, 0.040))
+                tuple(c * 0.65 for c in dark))
     rough = _maprange(nt, n1, 0.0, 1.0, 0.55, 0.75)
     _link(nt, col, bsdf.inputs['Base Color'])
     _link(nt, rough, bsdf.inputs['Roughness'])
@@ -412,7 +417,8 @@ def _build_flower(nt, w, color):
 def make(kind, name=None, seed=0, **params):
     """Return a material of ``kind``; see the module docstring.  Raises
     ValueError for an unknown kind, a non-int seed or unknown params.
-    ``flower`` takes one optional param: ``color``, an RGB triple."""
+    ``flower`` takes one optional param: ``color``, an RGB triple.
+    ``leaves`` takes one optional param: ``green``, three RGB triples."""
     if kind not in KINDS:
         raise ValueError(f"unknown material kind {kind!r}; "
                          f"expected one of {KINDS}")
@@ -420,6 +426,8 @@ def make(kind, name=None, seed=0, **params):
     color = None
     for k in params:
         if kind == 'flower' and k == 'color':
+            continue
+        if kind == 'leaves' and k == 'green':
             continue
         raise ValueError(f"{kind} takes no param {k!r}")
     if kind == 'flower' and 'color' in params:
@@ -432,7 +440,20 @@ def make(kind, name=None, seed=0, **params):
         if len(color) != 3 or not all(0.0 <= c <= 1.0 for c in color):
             raise ValueError(f"flower color must be 3 numbers in [0, 1], "
                              f"got {color!r}")
-    key = (kind, seed, name, color)
+    green = None
+    if kind == 'leaves' and 'green' in params:
+        green = params['green']
+        try:
+            green = tuple(tuple(float(c) for c in tri) for tri in green)
+        except (TypeError, ValueError):
+            raise ValueError(f"leaves green must be 3 RGB triples, "
+                             f"got {green!r}")
+        if len(green) != 3 or any(len(t) != 3
+                                  or not all(0.0 <= c <= 1.0 for c in t)
+                                  for t in green):
+            raise ValueError(f"leaves green must be 3 RGB triples in [0, 1], "
+                             f"got {green!r}")
+    key = (kind, seed, name, color, green)
     mat = _CACHE.get(key)
     if mat is not None:
         return mat
@@ -451,7 +472,7 @@ def make(kind, name=None, seed=0, **params):
     elif kind == 'bark':
         _build_bark(nt, w)
     elif kind == 'leaves':
-        _build_leaves(nt, w)
+        _build_leaves(nt, w, green)
     elif kind == 'grass':
         _build_grass(nt, w)
     else:
