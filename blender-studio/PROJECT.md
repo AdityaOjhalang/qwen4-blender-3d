@@ -6,7 +6,7 @@ Folder: `S:\AI\projects\qwen-3d\blender-studio`. Stay inside it. Never read or w
 
 ## Run Blender (no window). This is the only way that works on this PC:
 `powershell -NoProfile -ExecutionPolicy Bypass -File S:\AI\scripts\blender-run.ps1 script.py [args]`
-It prints the script's output and returns its exit code. Script args are in `sys.argv[1:]`. The script's own folder is on `sys.path`. Default time limit is 600 s (`-TimeoutSec N` before script args to change it).
+It prints the script's output and returns its exit code. Script args are in `sys.argv[1:]`. The script's own folder is on `sys.path`. Default time limit is 600 s (`-TimeoutSec N` before script args to change it). Always give `-TimeoutSec 550` when you pass script args, otherwise the first one is read as the time limit.
 
 ## Conventions
 - Units are metres, Z is up. The robot faces -Y, its left side is +X. Ground under the robot is z = 0.
@@ -23,5 +23,6 @@ It prints the script's output and returns its exit code. Script args are in `sys
 - Prove it works by running it. Do not claim anything you did not run. Never weaken a test to make it pass.
 - Temporary probe scripts go in `tmp/`. Delete them at the end.
 - If an approach still fails after about 15 minutes, switch to a simpler one.
+- Do not write memory notes or any other file outside this folder.
 - No git commands. Stop every process you start. Finish within 45 minutes. Run your code after each small part, not only at the end.
 - Final message: at most 12 lines: what works, what does not, the command you ran and its result.
