@@ -5,7 +5,7 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 
 ## Challenge 1: blender-studio (shared facts: blender-studio/PROJECT.md)
 - [x] 1.1a geo.py modelling library, geometry (hard)
-- [ ] 1.1b uv.py unwrap (hard)
+- [x] 1.1b uv.py unwrap (hard)
 - [ ] 1.2a qa.py mesh checks, must catch planted faults (hard)
 - [ ] 1.2b qa_rig.py weight and animation checks (hard)
 - [ ] 1.3 mats.py PBR node materials + bake to textures for glTF (hard)

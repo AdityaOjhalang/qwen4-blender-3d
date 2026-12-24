@@ -17,16 +17,17 @@ flattened by the cheapest method that cannot fold:
 * developable islands (every vertex cone angle 180 or 360 degrees: prism
   bands, box sides, straight pipes) are unrolled edge by edge, which is
   exact and distortion free;
-* annular strip islands (Euler characteristic 0 with a boundary: pipe
-  bands that bend along their length) are unrolled in ring-shaped chunks;
-  a chunk is one ring of the strip, every vertex of which belongs to exactly
-  two chunk faces, so it cannot overlap and cannot coil past 360 degrees;
+* annular islands (Euler characteristic at most 0: pipe bands that bend
+  along their length, tori, lathes with a closed profile) first grow over
+  the small pipe fragments a sharp bend splits them into, then are split
+  into ring chains -- connected face sets in which every vertex carries at
+  most two faces -- and each chain is unrolled exactly.  A bent pipe
+  splits at its miter joints into segment rings that cannot fold; a chain
+  wider than the chunk limit falls back to pairwise binned projection;
 * other curved islands (spheres, rounded corners, cones) are split into
   connected pieces whose face normals stay within 45 degrees of the piece
   seed, and each piece is projected along that seed normal, which is
-  injective; closed torus-like islands (Euler characteristic 0 without a
-  boundary) use the same projection with a 75 degree pairwise budget.  All
-  budgets keep the texel density ratio below 2.
+  injective.  All budgets keep the texel density ratio below 2.
 
 All pieces are then shelf-packed into the unit square with one uniform
 scale, so the texel density is the same across the whole object, with the
@@ -39,7 +40,7 @@ __all__ = ["unwrap"]
 
 _ISLAND_DEG = 45.0       # faces join an island up to this dihedral angle
 _SPREAD_DEG = 45.0       # normal budget of a projected piece (density <= 1.2)
-_CHUNK_MAX = 32          # max faces in a ring band for strip chunking
+_CHUNK_MAX = 32          # max faces in a ring chain before falling back
 
 
 def _dot(a, b):
@@ -79,6 +80,7 @@ def unwrap(obj, margin=0.01):
     Returns obj.  Raises ValueError for a non-mesh object or a bad margin."""
     if getattr(obj, "type", None) != 'MESH':
         raise ValueError("obj must be a mesh object")
+    from collections import deque
     mesh = obj.data
     m = _num(margin, "margin")
     if not (0.0 <= m < 0.5):
@@ -312,78 +314,68 @@ def unwrap(obj, margin=0.01):
             piece.sort()
             project(piece, d)
 
-    def unroll_chunks(faces):
-        """Unroll an annular strip in ring-shaped chunks: multi-source BFS
-        from the boundary faces gives every face its ring index along the
-        strip; each band (one ring, every vertex in two chunk faces) is
-        unrolled on its own.  Wide annuli fall back to binned projection."""
+    def unroll_chunks(faces, wide_deg):
+        """Flatten an annular island (Euler characteristic 0) by splitting
+        it into ring chains -- connected face sets in which every vertex
+        carries at most two faces -- and unrolling each chain exactly.
+        Each chain grows by BFS from its lowest face index, absorbing
+        every face it can take without giving a vertex a third face, so a
+        pipe band splits into its segment rings and a torus or lathe into
+        its cross-section rings; a chain wider than _CHUNK_MAX faces falls
+        back to binned projection of the whole island."""
         from collections import deque
-        adj = island_adj(faces)
-        use_count = {}
-        for f in faces:
-            pv = polys[f]
-            k = len(pv)
-            for i in range(k):
-                a, b = pv[i], pv[(i + 1) % k]
-                key = (a, b) if a < b else (b, a)
-                use_count[key] = use_count.get(key, 0) + 1
-        depth = {}
-        q = deque()
-        for f in faces:
-            pv = polys[f]
-            k = len(pv)
-            owns = False
-            for i in range(k):
-                a, b = pv[i], pv[(i + 1) % k]
-                key = (a, b) if a < b else (b, a)
-                if use_count[key] == 1:
-                    owns = True
-                    break
-            if owns:
-                depth[f] = 0
-                q.append(f)
-        if not depth:
-            depth[faces[0]] = 0
-            q.append(faces[0])
-        while q:
-            f = q.popleft()
-            for g in adj[f]:
-                if g not in depth:
-                    depth[g] = depth[f] + 1
-                    q.append(g)
-        bands = {}
-        for f, d in depth.items():
-            bands.setdefault(d, []).append(f)
-        if max(len(b) for b in bands.values()) > _CHUNK_MAX:
-            bin_curved(faces, True, _SPREAD_DEG)
+        fset = set(faces)
+        comps = []      # [face list, {vertex: face count in the chain}]
+        comp_of = {}
+        for seed in faces:
+            if seed in comp_of:
+                continue
+            counts = {}
+            for v in polys[seed]:
+                counts[v] = counts.get(v, 0) + 1
+            comps.append(([seed], counts))
+            comp_of[seed] = len(comps) - 1
+            q = deque([seed])
+            while q:
+                f = q.popleft()
+                pv = polys[f]
+                k = len(pv)
+                # reverse edge order: a pipe face's edges alternate
+                # between the neighbouring band and the ring's own faces,
+                # and absorbing a band neighbour first blocks the ring
+                # from closing; reversed, the ring neighbours are tried
+                # first for either face winding
+                for i in range(k - 1, -1, -1):
+                    a, b = pv[i], pv[(i + 1) % k]
+                    key = (a, b) if a < b else (b, a)
+                    for g in edge_uses[key]:
+                        if g == f or g not in fset or g in comp_of:
+                            continue
+                        gpv = polys[g]
+                        if not all(counts.get(v, 0) < 2 for v in gpv):
+                            continue
+                        comp_of[g] = len(comps) - 1
+                        comps[-1][0].append(g)
+                        for v in gpv:
+                            counts[v] = counts.get(v, 0) + 1
+                        q.append(g)
+        if any(len(c[0]) > _CHUNK_MAX for c in comps):
+            bin_curved(faces, True, wide_deg)
             return
-        for d in sorted(bands):
-            band = bands[d]
-            band_set = set(band)
-            seen = set()
-            for start in band:
-                if start in seen:
-                    continue
-                comp = [start]
-                seen.add(start)
-                q = deque([start])
-                while q:
-                    f = q.popleft()
-                    for g in adj[f]:
-                        if g in band_set and g not in seen:
-                            seen.add(g)
-                            comp.append(g)
-                            q.append(g)
-                comp.sort()
-                unroll(comp)
+        for comp in comps:
+            comp[0].sort()
+            unroll(comp[0])
 
-    # ---- classify and flatten every island
+    # ---- classify every island up front
     pi = math.pi
+    kind_of = []     # per island: "planar", "unroll", "chunks" or "curved"
+    wide_of = []
     for island in islands:
         planar = all(_dot(normals[f], normals[island[0]]) > 1.0 - 1e-6
                      for f in island)
         if planar:
-            project(island, normals[island[0]])
+            kind_of.append("planar")
+            wide_of.append(None)
             continue
         # developable?  every island vertex cone angle ~ pi or ~ 2 pi
         cone = {}
@@ -397,7 +389,8 @@ def unwrap(obj, margin=0.01):
                 developable = False
                 break
         if developable:
-            unroll(island)
+            kind_of.append("unroll")
+            wide_of.append(None)
             continue
         # Euler characteristic and boundary of the island
         vset = set()
@@ -414,15 +407,82 @@ def unwrap(obj, margin=0.01):
                 eset.add(key)
                 use_count[key] = use_count.get(key, 0) + 1
         chi = len(vset) - len(eset) + len(island)
-        has_boundary = any(c == 1 for c in use_count.values())
-        if chi == 0 and has_boundary:
-            unroll_chunks(island)
-        elif chi == 0:
-            # closed torus-like island: pairwise binned projection with a
-            # wider normal budget (density bound ~2, still under 2.5)
-            bin_curved(island, True, 75.0)
+        if chi <= 0:
+            kind_of.append("chunks")
+            wide_of.append(75.0 if not any(c == 1 for c in use_count.values())
+                           else _SPREAD_DEG)
         else:
-            bin_curved(island, False, _SPREAD_DEG)
+            kind_of.append("curved")
+            wide_of.append(None)
+
+    # faces the annular extension must not claim: cap n-gons and planar
+    # patches (fans, flat regions) are separate parts, not pieces of the
+    # pipe band a sharp bend split up
+    no_claim = set()
+    island_of = {}
+    for gi, island in enumerate(islands):
+        for f in island:
+            island_of[f] = gi
+        if kind_of[gi] == "planar":
+            for f in island:
+                if len(island) > 1 or len(polys[f]) > 4:
+                    no_claim.add(f)
+
+    # ---- grow every annular island over the small pipe fragments around
+    # it (a sharp bend splits a pipe into several islands) before anything
+    # is flattened, so the growth does not depend on the processing order
+    ext_of = {}
+    taken = set()
+    for gi, island in enumerate(islands):
+        if kind_of[gi] != "chunks":
+            continue
+        ext = set(island)
+        q = deque(sorted(ext))
+        while q:
+            f = q.popleft()
+            pv = polys[f]
+            k = len(pv)
+            for i in range(k):
+                a, b = pv[i], pv[(i + 1) % k]
+                key = (a, b) if a < b else (b, a)
+                for g in edge_uses[key]:
+                    if g in ext or g in taken or g in no_claim:
+                        continue
+                    gj = island_of[g]
+                    gk = kind_of[gj]
+                    if gk == "chunks" or gk == "unroll":
+                        continue
+                    if gk == "curved" and len(islands[gj]) > 3:
+                        continue
+                    ext.add(g)
+                    q.append(g)
+        ext_of[gi] = sorted(ext)
+        taken.update(ext)
+
+    # ---- flatten every island
+    claimed = set()
+    for gi, island in enumerate(islands):
+        kind = kind_of[gi]
+        if kind == "chunks":
+            # ring chains, unrolled exactly; chains wider than _CHUNK_MAX
+            # fall back to pairwise binned projection
+            faces_i = ext_of[gi]
+        else:
+            # faces an annular island grew over belong to it, even when
+            # this island sorts first
+            faces_i = [f for f in island if f not in claimed
+                       and f not in taken]
+            if not faces_i:
+                continue
+        if kind == "planar":
+            project(faces_i, normals[faces_i[0]])
+        elif kind == "unroll":
+            unroll(faces_i)
+        elif kind == "chunks":
+            unroll_chunks(faces_i, wide_of[gi])
+        else:
+            bin_curved(faces_i, False, _SPREAD_DEG)
+        claimed.update(faces_i)
 
     # ---- pack: shelf-pack the piece bounding boxes with one uniform scale.
     # The row width is tried on a fine grid (the score is not monotone in

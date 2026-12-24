@@ -8,6 +8,7 @@ selection, active object, mode, hidden state and other objects unchanged).
 
 import math
 import os
+import random
 import sys
 import time
 
@@ -304,6 +305,103 @@ for pts, rad, sides, closed, label in (
     clean_up(obj)
 
 # --------------------------------------------------------------------------
+print("== bent pipes, random ==")
+# A pipe whose number of bends is odd makes the depth banding of
+# unroll_chunks put two segments that meet at a miter joint into one band
+# component: the whole 2 x sides grid is unrolled at once and folds at the
+# joint vertices, whose cone angle exceeds 2 pi (up to +58 degrees for a
+# 90 degree bend).  The "tube bends" case above has two bends, so its
+# bands stay separate ring chains and the res-96 raster never saw the
+# fold; these trials use 1 to 6 bends (odd bend counts fold) and rasterise
+# at res 128, which catches the fold even for tiny radii.  sides >= 8: a
+# 6-sided pipe has 60 degree dihedrals, above the 45 degree island rule,
+# so every face would be its own island whatever the unwrap does.
+_rng = random.Random(20261223)
+
+
+def _turn(d, ang, axis):
+    """Rotate the unit vector d by ang around the unit axis (Rodrigues)."""
+    c, s = math.cos(ang), math.sin(ang)
+    dot = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]
+    cx = axis[1] * d[2] - axis[2] * d[1]
+    cy = axis[2] * d[0] - axis[0] * d[2]
+    cz = axis[0] * d[1] - axis[1] * d[0]
+    return (d[0] * c + cx * s + axis[0] * dot * (1.0 - c),
+            d[1] * c + cy * s + axis[1] * dot * (1.0 - c),
+            d[2] * c + cz * s + axis[2] * dot * (1.0 - c))
+
+
+def _perp_axis(d, rng):
+    """A random unit axis perpendicular to d."""
+    for _ in range(20):
+        r = (rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0))
+        dot = r[0] * d[0] + r[1] * d[1] + r[2] * d[2]
+        a = (r[0] - d[0] * dot, r[1] - d[1] * dot, r[2] - d[2] * dot)
+        nl = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+        if nl > 1e-6:
+            return (a[0] / nl, a[1] / nl, a[2] / nl)
+    return (0.0, 0.0, 1.0) if abs(d[2]) < 0.9 else (1.0, 0.0, 0.0)
+
+
+def _random_pipe(rng, in_plane, closed):
+    """Random walk of 1 to 6 bends with turn angles of 5 to 120 degrees.
+
+    Returns (points, radius).  For a closed pipe the walk is retried until
+    the closing segment is long enough for a sane miter ring."""
+    n_bends = rng.randint(1, 6)
+    for _ in range(60):
+        pts = [(0.0, 0.0, 0.0)]
+        d = (1.0, 0.0, 0.0)
+        for i in range(n_bends + 1):
+            seg = rng.uniform(0.6, 2.0)
+            pts.append(tuple(pts[-1][k] + d[k] * seg for k in range(3)))
+            if i < n_bends:
+                ang = math.radians(rng.uniform(5.0, 120.0))
+                if in_plane:
+                    axis = (0.0, 0.0, 1.0)
+                    if rng.random() < 0.5:
+                        ang = -ang
+                else:
+                    axis = _perp_axis(d, rng)
+                d = _turn(d, ang, axis)
+        if not closed:
+            break
+        dx = pts[-1][0] - pts[0][0]
+        dy = pts[-1][1] - pts[0][1]
+        dz = pts[-1][2] - pts[0][2]
+        if 0.8 <= math.sqrt(dx * dx + dy * dy + dz * dz) <= 3.0:
+            break
+    if rng.random() < 0.5:
+        rad = [rng.uniform(0.04, 0.18) for _ in pts]
+    else:
+        rad = rng.choice((0.03, 0.06, 0.1, 0.2))
+    return pts, rad
+
+
+for trial in range(16):
+    in_plane = trial % 2 == 0
+    closed = trial % 5 == 4
+    pts, rad = _random_pipe(_rng, in_plane, closed)
+    sides = _rng.choice((8, 12, 16))
+    rdesc = "list" if isinstance(rad, list) else rad
+    label = (f"pipe t{trial} {'plane' if in_plane else 'space'} "
+             f"{'closed' if closed else 'open'} r{rdesc} s{sides}")
+    obj = geo.tube("t_uv_pipe", pts, rad, sides=sides, closed=closed)
+    before = verts_snapshot(obj)
+    timed_unwrap(obj, label)
+    check(verts_snapshot(obj) == before, f"{label}: unwrap moved vertices")
+    check_uv(obj, label, res=128)
+    clean_up(obj)
+
+# a fixed odd-bend stair pipe: the case the old code got wrong
+_stair = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 1.0), (2.0, 0.0, 1.0),
+          (2.0, 0.0, 2.0)]
+obj = geo.tube("t_uv_stair", _stair, 0.2, 12)
+timed_unwrap(obj, "stair 3 bends r0.2")
+check_uv(obj, "stair 3 bends r0.2", res=128)
+clean_up(obj)
+
+# --------------------------------------------------------------------------
 print("== extrude_polygon ==")
 _star = []
 for i in range(10):
@@ -354,7 +452,8 @@ print("== determinism ==")
 for fn, label in (
         (lambda: geo.rounded_box("t_uv_d", (2.0, 1.4, 1.0), 0.3), "box"),
         (lambda: geo.cylinder("t_uv_d", 1.0, 2.0, 32, bevel=0.1), "cyl bevel"),
-        (lambda: geo.tube("t_uv_d", _helix, 0.05, sides=8), "helix")):
+        (lambda: geo.tube("t_uv_d", _helix, 0.05, sides=8), "helix"),
+        (lambda: geo.tube("t_uv_d", _stair, 0.2, sides=12), "stair pipe")):
     o1 = fn()
     o2 = fn()
     unwrap(o1)

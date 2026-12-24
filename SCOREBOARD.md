@@ -6,3 +6,4 @@
 | 1.1 geo.py | hard | fix 1 | TIME | 60 | Knot tube fixed. Lost 50 min hand-writing a conformal UV solver that folds over itself, never tried Blender's own unwrap again. Second TIME, so split: 1.1a geometry, 1.1b UV unwrap | - |
 | 1.1a geometry (all but unwrap) | hard | fix 1 | PASS | (78 in total) | All geometry checks pass (about 1150: volumes, sizes, manifold, winding, self intersection, errors, determinism) | - |
 | 1.1b uv.py unwrap | hard | 1 | FAIL | 27 | 1247/1249. Any pipe with a bend gets overlapping UVs (3 to 23 percent). Rest is very good: own unroll maths, even density, 5 to 19 islands | tested only straight and spiral pipes, no single elbow |
+| 1.1b uv.py unwrap | hard | fix 1 | PASS | 41 | 1297/1297, including 24 new random bent pipes. Found the real cause (odd number of bends) and proved its new test fails on the old code | - |
