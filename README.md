@@ -49,7 +49,7 @@ Rules that changed on the way:
 | 1.4 Robot model | Pass after 2 fixes | 3 | 73 | 289 of 289, and judged by eye |
 | 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
-| 1.6 Idle, walk and wave | running | | | |
+| 1.6 Idle, walk and wave | try 1 failed, fix running | 1 | 31 | 114 of 121 |
 | 1.7 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -81,6 +81,14 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![Four robots in different poses](docs/09-poses.png)
 
 *Four seeds posed with the skeleton: rest, crouch, wave, wide step. This render, with its scene and light, is all Qwen4's work.*
+
+![Eight moments of the first walk](docs/10-walk-try1.png)
+
+*Walk, try 1 ([video](docs/walk-try1.mp4)). It reads as a walk, but the toe drags up to 15 mm in one frame before it lifts. Rendered by the judge.*
+
+![Eight moments of the wave](docs/11-wave.png)
+
+*Wave, try 1, passes all checks. Rendered by Qwen4's own script.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 
