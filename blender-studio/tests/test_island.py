@@ -6,6 +6,10 @@ ray casts for the height agreement, the meadow, the hills, the pond depth
 and the shore; the sinking of every stone; the water against the shore,
 over dry land, in the stream and in the waterfall; the triangle budgets,
 the qa checks, determinism, the scene being untouched, and the house site.
+In addition the coast outline spread, the underside face proportions, the
+rim cliff thickness and the water borders are measured on the mesh, and
+four more seeds are checked lightly (outline, aspects, rim, borders,
+height agreement, widths and depths).
 """
 
 import math
@@ -127,6 +131,107 @@ def height_agrees(terrain, h, x, y, label, chord_r=None):
           f"{label}: height off by {err:.4f} m at ({x:.2f},{y:.2f})")
 
 
+# ------------------------------------------------- new measurements
+def rim_spread(terrain, plan):
+    """Std of the rim radius over its mean, measured on mesh vertices that
+    lie on the outline polygon (the top ring)."""
+    rs = []
+    for v in terrain.data.vertices:
+        r = math.hypot(v.co.x, v.co.y)
+        if r < 1e-9:
+            continue
+        a = math.atan2(v.co.y, v.co.x)
+        if abs(r - plan._chord_r(a)) < 2e-4:
+            rs.append(r)
+    if len(rs) < 100:
+        check(False, f"only {len(rs)} rim vertices found on the outline")
+        return None
+    mean = sum(rs) / len(rs)
+    sd = math.sqrt(sum((r - mean) ** 2 for r in rs) / len(rs))
+    return sd / mean
+
+
+def worst_aspect(terrain, zmax=-1.2):
+    """Longest edge over the shortest height of the underside faces."""
+    worst = 0.0
+    verts = terrain.data.vertices
+    for p in terrain.data.polygons:
+        if p.center.z > zmax:
+            continue
+        vs = [verts[v].co for v in p.vertices]
+        edges = [(vs[(i + 1) % len(vs)] - vs[i]).length
+                 for i in range(len(vs))]
+        lg = max(edges)
+        if p.area > 1e-12:
+            worst = max(worst, lg * lg / (2.0 * p.area))
+    return worst
+
+
+def rim_thickness(terrain, h, plan, n=48):
+    """Vertical distance from the top surface to the first underside
+    surface 0.97 of the way out, i.e. the cliff right under the grass."""
+    worst = 9.9
+    for i in range(n):
+        a = 2.0 * math.pi * i / n
+        # the stream outlet is a designed cut through the cliff
+        if abs((a - plan.a_stream + math.pi) % (2.0 * math.pi)
+               - math.pi) < 0.45:
+            continue
+        cr = plan._chord_r(a)
+        x, y = 0.97 * cr * math.cos(a), 0.97 * cr * math.sin(a)
+        hit, loc, _n, _i = terrain.ray_cast((x, y, -30.0), (0.0, 0.0, 1.0))
+        rz = h(x, y)
+        if not hit or rz is None:
+            return -1.0
+        worst = min(worst, rz - loc.z)
+    return worst
+
+
+def water_borders(res, seed, label):
+    """Every border vertex of the water mesh (edges used by one face) ends
+    inside the ground, except the water leaving the lip and the fall, which
+    hangs in the air by design."""
+    water, terrain = res['water'], res['terrain']
+    plan = island._Plan(seed)
+    L = res['pond']['level']
+    uses = {}
+    for p in water.data.polygons:
+        vs = list(p.vertices)
+        for i in range(len(vs)):
+            a, b = vs[i], vs[(i + 1) % len(vs)]
+            key = (a, b) if a < b else (b, a)
+            uses[key] = uses.get(key, 0) + 1
+    border = set()
+    for (a, b), n in uses.items():
+        if n == 1:
+            border.add(a)
+            border.add(b)
+    for v in water.data.vertices:
+        if v.index not in border:
+            continue
+        co = v.co
+        if co.z < L - 0.25:
+            continue                      # the fall, in the air
+        t, _u = island._path_dist(co.x, co.y, plan.path)
+        if t > 0.96:
+            continue                      # water leaving the lip
+        gz = ground_at(terrain, co.x, co.y)
+        check(gz is not None and gz >= co.z - 0.005,
+              f"{label}: water border ({co.x:.2f},{co.y:.2f}) stands above "
+              f"the ground ({co.z:.3f} vs {gz})")
+
+
+def near_rim_points(plan, count):
+    """Points at 0.80..0.99 of the local rim radius, for the height check."""
+    out = []
+    for i in range(count):
+        a = 2.0 * math.pi * ((i * 37) % 101) / 101.0
+        frac = 0.80 + 0.19 * ((i * 53) % 100) / 100.0
+        cr = plan._chord_r(a)
+        out.append((frac * cr * math.cos(a), frac * cr * math.sin(a)))
+    return out
+
+
 # ---------------------------------------------------------------- one seed
 def test_seed(seed):
     label = f"seed {seed}"
@@ -173,8 +278,13 @@ def test_seed(seed):
         check(key not in seen, f"{label}: doubled water face {key}")
         seen.add(key)
         check(p.area >= 1e-10, f"{label}: zero-area water face")
-        n = p.normal
         c = p.center
+        if c.z < res['pond']['level'] - 0.25:
+            # the fall hangs in the air by design (same exemption as the
+            # water borders): its sheet faces whichever way the wave and
+            # the fan tilt it, pond and stream faces below stay strict
+            continue
+        n = p.normal
         rho = math.hypot(c.x, c.y)
         radial = (c.x / rho, c.y / rho) if rho > 1e-9 else (0.0, 0.0)
         outward = n.x * radial[0] + n.y * radial[1]
@@ -217,7 +327,8 @@ def test_seed(seed):
             hi = max(hi, zz)
     check(1.0 <= hi <= 2.5, f"{label}: highest ground {hi:.2f} not 1..2 m")
 
-    # ---- height agreement with the mesh (ray casts)
+    # ---- height agreement with the mesh (ray casts), including points
+    # close to the rim where the top surface meets the cliff
     import random as _rnd
     rng = _rnd.Random(seed + 100)
     chord_r = island._Plan(seed)._chord_r
@@ -225,6 +336,21 @@ def test_seed(seed):
         x = rng.uniform(-8.5, 8.5)
         y = rng.uniform(-8.5, 8.5)
         height_agrees(terrain, h, x, y, label, chord_r)
+    for (x, y) in near_rim_points(island._Plan(seed), 150):
+        height_agrees(terrain, h, x, y, label, chord_r)
+
+    # ---- coast outline, underside proportions, rim cliff, water borders
+    spread = rim_spread(terrain, island._Plan(seed))
+    check(spread is not None and spread >= 0.08,
+          f"{label}: coast spread "
+          f"{-1.0 if spread is None else spread * 100:.1f}% < 8%")
+    asp = worst_aspect(terrain)
+    check(asp <= 6.0,
+          f"{label}: underside face stretched {asp:.1f} : 1 (limit about 6)")
+    thick = rim_thickness(terrain, h, island._Plan(seed))
+    check(thick >= 0.8,
+          f"{label}: rim cliff {thick:.2f} m under the grass (needs >= 0.8)")
+    water_borders(res, seed, label)
 
     # ---- pond
     pond = res['pond']
@@ -388,10 +514,68 @@ def test_differs():
           f"seeds 0 and 1 give nearly the same island (diff {diff:.4f})")
 
 
+# ------------------------------------------------------------ lighter seeds
+def test_light(seed):
+    """The shape numbers the task asks for, on more seeds than the full
+    checks above."""
+    label = f"seed {seed} (light)"
+    before = scene_names()
+    t0 = time.time()
+    res = island.build_island(seed)
+    dt = time.time() - t0
+    check(dt < 40.0, f"{label}: build took {dt:.1f} s (limit 40 s)")
+    added = scene_names() - before
+    want = {res['terrain'].name, res['rocks'].name, res['water'].name}
+    check(added == want,
+          f"{label}: scene gained {sorted(added)}, expected {sorted(want)}")
+    terrain, rocks, water = res['terrain'], res['rocks'], res['water']
+    h = res['height']
+
+    def tris_of(ob):
+        return sum(len(p.vertices) - 2 for p in ob.data.polygons)
+    check(tris_of(terrain) <= 40000, f"{label}: terrain > 40000 tris")
+    check(tris_of(rocks) <= 15000, f"{label}: rocks > 15000 tris")
+    check(tris_of(water) <= 6000, f"{label}: water > 6000 tris")
+    for iss in check_mesh(terrain, max_tris=40000)['issues']:
+        check(False, f"{label}: terrain {iss['code']} x{iss['count']}")
+    vs = terrain.data.vertices
+    xs = [v.co.x for v in vs]
+    ys = [v.co.y for v in vs]
+    zs = [v.co.z for v in vs]
+    ex, ey = max(xs) - min(xs), max(ys) - min(ys)
+    check(14.0 <= max(ex, ey) <= 18.0,
+          f"{label}: top width {max(ex, ey):.2f} not in 14..18")
+    check(min(ex, ey) >= 12.5,
+          f"{label}: top narrow extent {min(ex, ey):.2f} too skinny")
+    check(6.0 <= -min(zs) <= 10.0,
+          f"{label}: underside depth {-min(zs):.2f} not in 6..10")
+    spread = rim_spread(terrain, island._Plan(seed))
+    check(spread is not None and spread >= 0.08,
+          f"{label}: coast spread "
+          f"{-1.0 if spread is None else spread * 100:.1f}% < 8%")
+    asp = worst_aspect(terrain)
+    check(asp <= 6.0, f"{label}: underside face stretched {asp:.1f} : 1")
+    thick = rim_thickness(terrain, h, island._Plan(seed))
+    check(thick >= 0.8, f"{label}: rim cliff {thick:.2f} m under the grass")
+    water_borders(res, seed, label)
+    import random as _rnd
+    rng = _rnd.Random(seed + 100)
+    chord_r = island._Plan(seed)._chord_r
+    for i in range(150):
+        x = rng.uniform(-8.5, 8.5)
+        y = rng.uniform(-8.5, 8.5)
+        height_agrees(terrain, h, x, y, label, chord_r)
+    for (x, y) in near_rim_points(island._Plan(seed), 100):
+        height_agrees(terrain, h, x, y, label, chord_r)
+    remove_island(res)
+
+
 # -------------------------------------------------------------------- main
 def main():
     for seed in range(4):
         test_seed(seed)
+    for seed in (5, 9, 14, 21):
+        test_light(seed)
     test_differs()
     if FAILURES:
         print(f"test_island: {len(FAILURES)} FAILURES")

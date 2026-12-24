@@ -181,13 +181,18 @@ def _build_ground(nt, w):
 
     # steep parts -> layered rock
     steep = _maprange(nt, slope, 0.30, 0.55, 0.0, 1.0)
-    # lower parts -> rock as well (only clearly below the meadow level)
-    low = _maprange(nt, z, -0.25, -0.85, 0.0, 1.0)
+    # lower parts -> rock as well; where nd_dirt is high (the rim ring) the
+    # border is pushed down, so the grass ends in an irregular edge that
+    # hangs a little over the cliff instead of stopping on it
+    dirt_a = _attr(nt, _ATTR_DIRT)
+    zlow = _math(nt, 'SUBTRACT', z,
+                 _math(nt, 'MULTIPLY', dirt_a, 0.45))
+    low = _maprange(nt, zlow, -0.25, -0.90, 0.0, 1.0)
     rock_mix = _math(nt, 'MAXIMUM', steep, low)
     # break the border up with noise, then re-sharpen it
     rock_mix = _math(nt, 'ADD', rock_mix,
                      _math(nt, 'MULTIPLY',
-                           _math(nt, 'SUBTRACT', brk, 0.5), 0.35))
+                           _math(nt, 'SUBTRACT', brk, 0.5), 0.50))
     rock_mix = _maprange(nt, rock_mix, 0.35, 0.72, 0.0, 1.0)
 
     # grass: two greens varied by large and fine noise
@@ -198,7 +203,6 @@ def _build_ground(nt, w):
                   (0.20, 0.30, 0.06))
 
     # dirt: the attribute (shore, stream bank) plus noise-driven patches
-    dirt_a = _attr(nt, _ATTR_DIRT)
     dirt_n = _maprange(nt, _noise(nt, V, 0.9, w + 6.1, detail=2.0),
                        0.66, 0.86, 0.0, 0.35)
     dirt = _math(nt, 'MAXIMUM', dirt_a, dirt_n)
@@ -221,8 +225,20 @@ def _build_ground(nt, w):
     # reads as layers even where the noise is calm
     depth = _maprange(nt, z, -1.5, -5.5, 0.0, 1.0)
     rock_col = _mixc(nt, depth, rock_col, (0.24, 0.19, 0.15))
+    # creases and cracks read darker: pointiness is low in concave folds
+    geo2 = _n(nt, 'ShaderNodeNewGeometry')
+    crack = _maprange(nt, geo2.outputs['Pointiness'], 0.44, 0.50, 1.0, 0.0)
+    rock_col = _mixc(nt, _math(nt, 'MULTIPLY', crack, 0.75), rock_col,
+                     (0.13, 0.105, 0.09))
 
     col = _mixc(nt, rock_mix, col, rock_col)
+    # moss hanging just below the grass edge over the cliff
+    moss_e = _math(nt, 'MULTIPLY',
+                   _math(nt, 'MULTIPLY', dirt_a,
+                         _maprange(nt, z, -0.30, -0.95, 1.0, 0.0)),
+                   _maprange(nt, _noise(nt, V, 2.0, w + 9.1, detail=2.0),
+                             0.40, 0.70, 0.0, 1.0))
+    col = _mixc(nt, moss_e, col, (0.085, 0.16, 0.05))
     # roughness: matte dirt and rock, a little less on the grass
     rough = _maprange(nt, dirt, 0.0, 1.0, 0.82, 0.93)
     rough = _math(nt, 'SUBTRACT', rough,

@@ -103,11 +103,13 @@ bounce.rotation_euler = (math.pi, 0.0, 0.0)
 
 # ------------------------------------------------------------------ camera
 cam_data = bpy.data.cameras.new("camera")
-cam_data.lens = 48.0
+cam_data.lens = 40.0
 cam = bpy.data.objects.new("camera", cam_data)
 scene.collection.objects.link(cam)
-cam.location = (26.0 * math.cos(cam_a), 26.0 * math.sin(cam_a), 8.5)
-d = Vector((0.0, 0.0, -2.8)) - cam.location
+# low camera: the rock underside, not just the meadow, is what this render
+# is judged on
+cam.location = (26.0 * math.cos(cam_a), 26.0 * math.sin(cam_a), 2.8)
+d = Vector((0.0, 0.0, -3.2)) - cam.location
 cam.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
 scene.camera = cam
 

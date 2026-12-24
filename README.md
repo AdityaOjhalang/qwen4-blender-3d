@@ -50,7 +50,7 @@ Rules that changed on the way:
 | 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
-| 1.7 Island terrain, rocks, water | try 1 failed, fix running | 1 | 45 | 113 of 120 |
+| 1.7 Island terrain, rocks, water | fix 1 stopped by the clock, continued | 1 | 105 | 117 of 120 |
 | 1.8 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
