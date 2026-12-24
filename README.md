@@ -52,7 +52,7 @@ Rules that changed on the way:
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
 | 1.8a Trees and plants | Pass after 2 fixes | 3 | 82 | all |
-| 1.8b Little house | stopped by the clock (`TIME`), continuing | 0 | 60 | |
+| 1.8b Little house | try 1 failed, fix running | 1 | 86 | 2074 of 2079 |
 | 1.9 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -124,6 +124,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![The little house, unfinished](docs/22-house-unfinished.png)
 
 *The house after 60 minutes, stopped by the clock. Not finished, but already the best looking part of the island.*
+
+![The house, end of try 1](docs/23-house-try1.png)
+
+*End of try 1, another seed. The plank under the back window is a window sill turned by 90 degrees. Qwen4 saw it and only reported that sills "read as thin sticks".*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 

@@ -261,7 +261,7 @@ class _Plan:
         self.tile_w = rng.uniform(0.20, 0.26)
         self.tile_gap = rng.uniform(0.011, 0.017)
         self.tile_th = rng.uniform(0.016, 0.024)
-        self.tile_lift = rng.uniform(0.0045, 0.0060)
+        self.tile_lift = rng.uniform(0.0035, 0.0050)
         self.n_rows = rng.randint(10, 13)
         self.tile_jit = rng.uniform(0.003, 0.006)
 
@@ -448,9 +448,10 @@ def _slope_frame(plan, sigma, x):
     h = 2e-3
     z0 = plan.roof_z(x - h)
     z1 = plan.roof_z(x + h)
-    dzdx = (z1 - z0) / (2.0 * h)          # dz/dx for increasing x
-    # downhill direction: the sigma * x direction
-    t = Vector((sigma, 0.0, sigma * dzdx)).normalized()
+    dzdx = (z1 - z0) / (2.0 * h)          # dz/d(x distance) < 0, downhill
+    # downhill direction: sigma * x horizontally, and dzdx vertically (the
+    # surface falls the same way on both slopes)
+    t = Vector((sigma, 0.0, dzdx)).normalized()
     n = Vector((-t.z, 0.0, t.x))
     if n.z < 0.0:
         n = -n
@@ -464,9 +465,9 @@ def _tile_tint(plan, rng):
     if plan.roof_fam == 'patchwork':
         h = rng.uniform(*plan.roof_hr)
     else:
-        h = plan.roof_h + rng.uniform(-0.018, 0.018)
-    s = min(1.0, plan.roof_s * rng.uniform(0.85, 1.15))
-    v = plan.roof_v * rng.uniform(0.82, 1.18)
+        h = plan.roof_h + rng.uniform(-0.028, 0.028)
+    s = min(1.0, plan.roof_s * rng.uniform(0.80, 1.20))
+    v = plan.roof_v * rng.uniform(0.76, 1.26)
     if rng.random() < plan.accent_p:
         v *= rng.choice((0.55, 1.45))
     return _hsv(h, s, min(1.0, v))
@@ -705,12 +706,14 @@ def _add_bargeboard(mesh, plan, sy):
     rng = plan.rng
     x0, x1 = 0.10, plan.x_e - 0.02
     n = 8
-    yc = sy * (plan.b + plan.ovh_y - 0.014)
-    y0, y1 = yc - 0.020, yc + 0.020
+    yc = sy * (plan.b + plan.ovh_y - 0.012)
+    y0, y1 = yc - 0.022, yc + 0.022
+    # tall enough to cap the lifted tile ends of the lowest rows, which
+    # stand up to about 0.06 m proud of the roof surface near the eave
     top = [(x0 + (x1 - x0) * i / n,
-            plan.roof_z(x0 + (x1 - x0) * i / n) + 0.075)
+            plan.roof_z(x0 + (x1 - x0) * i / n) + 0.100)
            for i in range(n + 1)]
-    bot = [(x, z - 0.120) for (x, z) in top]
+    bot = [(x, z - 0.150) for (x, z) in top]
     verts = []
     for (x, z) in top:
         verts.append((x, y0, z))
@@ -772,8 +775,9 @@ def _add_tiles(mesh, plan):
             for i in range(n_cols):
                 y_c = (-y_span / 2.0 + pitch * (i + 0.5)
                        + rng.uniform(-1.0, 1.0) * plan.tile_jit)
-                w_i = min(pitch - 0.006,
-                          plan.tile_w * (1.0 + rng.uniform(-0.04, 0.04)))
+                # the width follows the pitch so every column gap stays the
+                # small random width, never a wide open joint
+                w_i = pitch - plan.tile_gap * rng.uniform(0.7, 1.4)
                 L_i = L * (1.0 + rng.uniform(-0.04, 0.04))
                 th_i = plan.tile_th * (1.0 + rng.uniform(-0.06, 0.06))
                 x_j = x_r + rng.uniform(-1.0, 1.0) * plan.tile_jit * 0.6
@@ -810,7 +814,9 @@ def _add_chimney(mesh, plan):
     verts = [(sigma * p[0], p[1], p[2]) for p in vb + vt]
     faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
              (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-    mesh.add(verts, faces, _M_STONE, _stone_tint(rng))
+    # darker than the stones above: it reads as the flashing the stack
+    # rises from, not as one more pale block
+    mesh.add(verts, faces, _M_STONE, _mul(_stone_tint(rng), 0.62))
 
     # ---- the upright stones
     z0 = z_top - 0.025
@@ -825,12 +831,13 @@ def _add_chimney(mesh, plan):
         sx = rng.uniform(0.20, 0.28) * f
         sy = rng.uniform(0.20, 0.27) * f
         cz = z0 + k * hh + (hh + 0.022) / 2.0
-        rz = rng.uniform(-0.20, 0.20)
+        # small offsets only: a solid masonry stack, not a wobbling totem
+        rz = rng.uniform(-0.10, 0.10)
         last_rz = rz
-        last = (sx, sy, sigma * xc + rng.uniform(-0.030, 0.030),
-                yc + rng.uniform(-0.030, 0.030), cz)
-        axes = _rot_axes(rng.uniform(-0.035, 0.035),
-                         rng.uniform(-0.035, 0.035), rz)
+        last = (sx, sy, sigma * xc + rng.uniform(-0.016, 0.016),
+                yc + rng.uniform(-0.016, 0.016), cz)
+        axes = _rot_axes(rng.uniform(-0.02, 0.02),
+                         rng.uniform(-0.02, 0.02), rz)
         _box(mesh, 'chim_stone', last[2:5], (sx, sy, hh + 0.022),
              _M_STONE, _stone_tint(rng), bevel=0.014, axes=axes)
 
@@ -898,7 +905,7 @@ def _add_door(mesh, plan):
               bevel=0.006)
 
     # two rails across the planks
-    rail_t = _mul(door_c, 0.65)
+    rail_t = _mul(door_c, 0.50)
     for zc in (z0 + 0.30 * (z1 - z0), z0 + 0.72 * (z1 - z0)):
         _wall_box(mesh, 'door_rail', wall, y0 - W / 2.0 - 0.002,
                   y0 + W / 2.0 + 0.002, x_d0 + 0.006 - a, x_d1 + 0.016 - a,
