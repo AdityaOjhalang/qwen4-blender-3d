@@ -50,7 +50,7 @@ Rules that changed on the way:
 | 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
-| 1.7 Island terrain, rocks, water | running | | | |
+| 1.7 Island terrain, rocks, water | try 1 failed, fix running | 1 | 45 | 113 of 120 |
 | 1.8 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -94,6 +94,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![Eight moments of the wave](docs/11-wave.png)
 
 *Wave, try 1, passes all checks. Rendered by Qwen4's own script.*
+
+![First island](docs/13-island-try1.png)
+
+*Island, try 1, Qwen4's own render. The top works, but the rock looks like cloth and the waterfall like a paper strip. From [another side](docs/14-island-try1-side.png) it is worse: a round plate on streaky folds.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 
