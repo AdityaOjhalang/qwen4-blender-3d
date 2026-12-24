@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 5 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 6 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only one of five accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only two of six accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
@@ -47,12 +47,13 @@ Rules that changed on the way:
 | 1.3a Six robot materials | Pass after 2 fixes | 3 | 94 | 97 of 97 |
 | 1.3b Glowing lamp material | **Failed** after 2 fixes, too dim at the asked strength | 3 | with 1.3a | judged by render |
 | 1.4 Robot model | Pass after 2 fixes | 3 | 73 | 289 of 289, and judged by eye |
-| 1.2b Weight and animation checker | running | | | |
-| 1.5 to 1.11 | not started | | | |
+| 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
+| 1.5 Skeleton and weights | running | | | |
+| 1.6 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 1 | 4 | 1 |
+| 2 | 4 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
