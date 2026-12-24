@@ -17,7 +17,10 @@ For every seed 0..5 the robot must satisfy, with numbers:
   front of the hip-ankle line);
 * both soles flat on the ground with at least 12 x 6 cm of contact;
 * same seed gives bit-identical vertices; a build stays under 60 s;
-* no stray objects or meshes; glow strength between 15 and 25.
+* no stray objects or meshes; glow strength between 15 and 25;
+* a build never touches data it did not create: objects, cameras, lights
+  and unlinked meshes that were in the file before stay as they were, next
+  to a first robot, while a second robot is built.
 """
 
 import math
@@ -126,8 +129,18 @@ def segment_trees(mesh_obj, seg):
     return vs, faces, tree, part_trees
 
 
+def reset():
+    """Empty the scene of every object and mesh (test-side cleanup, so each
+    seed starts from a clean file)."""
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+    for m in list(bpy.data.meshes):
+        bpy.data.meshes.remove(m)
+
+
 def test_seed(seed):
     tag = f"seed {seed}"
+    reset()
     t0 = time.time()
     res = robot.build_robot(seed)
     dt = time.time() - t0
@@ -330,13 +343,66 @@ def test_seed(seed):
 
     # ---- determinism: same seed, bit-identical vertices
     vs1 = [(v.co.x, v.co.y, v.co.z) for v in mesh.vertices]
-    robot.build_robot(seed)
-    vs2 = [(v.co.x, v.co.y, v.co.z) for v in bpy.data.objects[0].data.vertices]
+    res2 = robot.build_robot(seed)
+    vs2 = [(v.co.x, v.co.y, v.co.z) for v in res2['mesh'].data.vertices]
     check(vs1 == vs2, f"{tag}: same seed gave different vertices")
+
+
+def test_scene_isolation():
+    """A build must never touch data it did not create: with an island-like
+    object, a camera, a lamp and unlinked meshes already in the file, and a
+    first robot built, a second robot must leave all of that untouched and
+    itself leave nothing but its own mesh."""
+    reset()
+    # pre-existing content: a mesh object, a camera, a lamp, an unlinked mesh
+    island_mesh = bpy.data.meshes.new("island_mesh")
+    island_mesh.from_pydata([(-8, -8, 0), (8, -8, 0), (8, 8, 0), (-8, 8, 0),
+                            (0, 0, 2)], [],
+                           [(0, 1, 2, 3), (4, 0, 3), (4, 1, 0), (4, 2, 1),
+                            (4, 3, 2)])
+    island_mesh.update()
+    island = bpy.data.objects.new("island", island_mesh)
+    bpy.context.scene.collection.objects.link(island)
+    cam_data = bpy.data.cameras.new("cam")
+    cam = bpy.data.objects.new("camera", cam_data)
+    bpy.context.scene.collection.objects.link(cam)
+    lamp_data = bpy.data.lights.new("lamp", 'SUN')
+    lamp = bpy.data.objects.new("lamp", lamp_data)
+    bpy.context.scene.collection.objects.link(lamp)
+    orphan = bpy.data.meshes.new("orphan")     # not linked to any object
+    orphan.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    orphan.update()
+
+    pre_objs = {ob.name: ob for ob in bpy.data.objects}
+    pre_meshes = {m.name: m for m in bpy.data.meshes}
+    r1 = robot.build_robot(0)
+    n1 = len(r1['mesh'].data.vertices)
+    vs1 = [(v.co.x, v.co.y, v.co.z) for v in r1['mesh'].data.vertices]
+    r2 = robot.build_robot(1)
+
+    for name, ob in pre_objs.items():
+        check(bpy.data.objects.get(name) is ob,
+              f"scene: object {name!r} was touched by a build")
+    for name, m in pre_meshes.items():
+        check(bpy.data.meshes.get(name) is m,
+              f"scene: mesh {name!r} was touched by a build")
+    check(orphan.users == 0,
+          f"scene: unlinked mesh gained {orphan.users} user(s)")
+    check(len(bpy.data.objects) == len(pre_objs) + 2,
+          f"scene: {len(bpy.data.objects)} objects, expected "
+          f"{len(pre_objs) + 2}")
+    check(len(bpy.data.meshes) == len(pre_meshes) + 2,
+          f"scene: {len(bpy.data.meshes)} meshes, expected "
+          f"{len(pre_meshes) + 2}")
+    check([(v.co.x, v.co.y, v.co.z) for v in r1['mesh'].data.vertices] == vs1
+          and len(r1['mesh'].data.vertices) == n1,
+          "scene: the first robot changed while the second was built")
+    reset()
 
 
 for seed in range(6):
     test_seed(seed)
+test_scene_isolation()
 
 if FAILURES:
     print(f"{len(FAILURES)} failure(s)")

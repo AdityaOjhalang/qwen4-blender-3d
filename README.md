@@ -46,7 +46,7 @@ Rules that changed on the way:
 | 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
 | 1.3a Six robot materials | Pass after 2 fixes | 3 | 94 | 97 of 97 |
 | 1.3b Glowing lamp material | **Failed** after 2 fixes, too dim at the asked strength | 3 | with 1.3a | judged by render |
-| 1.4 Robot model | try 1 failed, fix running | 1 | 20 | 276 of 277 |
+| 1.4 Robot model | technical checks pass, looks not yet, fix 2 running | 2 | 45 | 289 of 289 |
 | 1.2b, 1.5 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |

@@ -24,6 +24,13 @@ OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "out",
                                                          "robot.png")
 
 # ------------------------------------------------------------------ robot
+# build_robot never touches data it did not create, so this demo clears the
+# startup scene itself (default cube, camera and light) before building
+for ob in list(bpy.data.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+for m in list(bpy.data.meshes):
+    bpy.data.meshes.remove(m)
+
 res = robot.build_robot(SEED)
 mesh_obj = res['mesh']
 
