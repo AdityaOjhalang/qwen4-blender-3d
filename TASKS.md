@@ -13,7 +13,7 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 - [x] 1.4 robot.py seeded robot model (hard)
 - [x] 1.2b qa_rig.py weight and animation checks (hard)
 - [x] 1.5 rig.py skeleton + weights (hard)
-- [ ] 1.6 anim.py idle, walk, wave, no foot slide (very hard)
+- [x] 1.6 anim.py idle, walk, wave, no foot slide (very hard)
 - [ ] 1.7 island.py terrain, rocks, water (hard)
 - [ ] 1.8 props.py trees, house, placement (hard)
 - [ ] 1.9 scene.py light, camera, hero renders (hard)

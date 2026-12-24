@@ -21,28 +21,30 @@ are driven by the ``ctrl_foot`` controls through the leg IK):
 * ``Idle`` (4 s): a relaxed standing pose -- soft knees and elbows, slow
   breathing in the chest, a small weight shift, the head looks around.
   Subtle (no point travels more than 10 cm) and the feet never move.
-* ``Walk`` (0.87 s, one cycle of two steps, in place, ``speed`` 0.72 m/s):
-  the feet alternate half a cycle apart; a planted foot lands heel first,
-  rolls over a flat sole and leaves over the toe while its sole moves
-  exactly with the ground (+Y at ``speed``), so nothing slides; the swing
-  foot clears the ground by about 5 cm in the middle of the swing; both
-  feet are down for a short part of every step and one is always down.
-  The hips rise and fall about 1.3 cm twice per cycle, shift and turn a
-  little, the chest turns against the hips, the arms swing against the
-  legs with bent elbows that follow, the head stays calm.
+* ``Walk`` (1 s, one cycle of two steps, in place, ``speed`` 1.0 m/s):
+  the feet alternate half a cycle apart; a planted foot lands heel first
+  and rolls over a flat sole to leave over the toe, turning about the
+  point that touches, so every point that touches the ground moves
+  exactly with it (+Y at ``speed``) and nothing slides; the swing foot
+  clears the ground by about 5 cm in the middle of the swing; both feet
+  are down for a short part of every step and one is always down.  The
+  hips ride low with soft knees, rise and fall about 2.4 cm twice per
+  cycle, shift and turn a little, the chest turns against the hips, the
+  arms swing against the legs with bent elbows that follow and a little
+  abduction so the hands never cut into the thighs, the head stays calm.
 * ``Wave`` (3.5 s): starts and ends in exactly the first pose of Idle,
   raises the left arm so the hand is well above the shoulder, waves side
   to side more than 12 cm wide with a following wrist and a friendly tilt
   of head and body, and returns.  The feet never move.
 
-Every frame the foot pitch is compensated against the real mesh: the ankle
-height keeps the lowest point of the sole exactly on its target (0 when
-planted, the swing clearance in the air -- never sinking, never floating)
-and the planted ankle y is pre-compensated so the sole's centroid moves
-exactly with the ground (the swing follows a Hermite that leaves and
-arrives at the ground speed, so the loop point has no velocity kink).
-Works for every seed, because the foot shape is measured from the mesh
-instead of assumed.
+Every frame the foot pitch is compensated against the real mesh: the heel
+and toe contact points are measured from the sole, the ankle keeps the
+turning point exactly on its target height (the ground while planted, the
+swing clearance in the air -- never sinking, never floating) and turns
+the ankle so the contact point travels exactly with the ground (the swing
+follows a Hermite that leaves and arrives at the ground speed, so the
+loop point has no velocity kink).  Works for every seed, because the foot
+shape is measured from the mesh instead of assumed.
 """
 
 import math
@@ -55,14 +57,14 @@ __all__ = ["make_actions"]
 FPS = 30
 
 # ---- walk numbers (metres, seconds, frames) ------------------------------
-_WALK_T = 26              # frames per cycle: two steps in 0.87 s
-_WALK_SPEED = 0.7         # m/s the planted sole moves with
-_STANCE = 0.55            # fraction of the cycle the foot is planted
+_WALK_T = 30              # frames per cycle: two steps in 1 s
+_WALK_SPEED = 1.0         # m/s the planted sole moves with
+_STANCE = 0.58            # fraction of the cycle the foot is planted
     # (> 0.5 so both feet are down for a short part of every step)
-_Y0 = _WALK_SPEED * _STANCE * _WALK_T / FPS / 2.0   # 0.167 m: the sole
-    # travels v * stance time per step, so the ankle swings +/- this
-_HIP_BASE = -0.008        # hips ride a little below rest (soft knees)
-_HIP_BOB = 0.010          # hips rise and fall +- this: 2 cm per cycle,
+_Y0 = _WALK_SPEED * _STANCE * _WALK_T / FPS / 2.0   # 0.29 m: the ankle
+    # travels v * stance time per step, so it swings +/- about this
+_HIP_BASE = -0.055        # hips ride low (soft knees, the stride needs it)
+_HIP_BOB = 0.012          # hips rise and fall +- this: 2.4 cm per cycle,
     # twice per cycle, low at touchdown and push-off, high at mid-stance
 _HIP_SHIFT = 0.012        # lateral weight shift amplitude
 _HIP_YAW = math.radians(4.0)
@@ -73,13 +75,15 @@ _ARM_FRONT = 0.5          # step phase where this side's hand reaches
     # far forward: then this leg is at the back and the far one forward,
     # so the arms swing against the legs
 _ARM_LEAD = 0.12          # the elbow bend peaks a little after the swing
+_ABDUCT = math.radians(2.5)     # arms hang a little away from the body so
+    # the hands never cut into the thighs
 _ELBOW_BEND = math.radians(12.0)
 # foot pitch over the planted phase s in [0, 1): heel first, roll over a
-# flat sole, leave over the toe
-_HEEL_ANGLE = math.radians(-7.0)     # toe up at touchdown
-_FLAT_END = 0.30                     # s where the sole is flat again
-_TOE_END = 0.85                      # s where the toe-off ends
-_TOE_ANGLE = math.radians(14.0)      # toe down at push-off
+# flat sole, leave over the toe, turning about the point that touches
+_HEEL_ANGLE = math.radians(-4.0)     # toe up at touchdown
+_HEEL_END = 0.34                   # s where the sole is flat again
+_TOE_START = 0.55                  # s where the toe-off begins
+_TOE_ANGLE = math.radians(8.0)      # toe down at push-off
 _SWING_LIFT = 0.050                  # sole clearance mid-swing (m)
 
 # ---- idle numbers ---------------------------------------------------------
@@ -157,23 +161,39 @@ def _foot_data(mesh, side):
              for (x, y, z) in rels], ankle)
 
 
-def _foot_pitch_stats(rels, th):
-    """The lowest z of the foot and the y of its sole centroid when the
-    foot is pitched by ``th`` about the ankle (rotation about world X,
-    positive toe-down), measured on the real vertices.  The animation
-    uses these to keep the sole exactly on its target height and the
-    planted centroid exactly on the ground."""
+def _rot_yz(q, th):
+    """One foot point rotated by ``th`` about the X axis (positive
+    toe-down): (y', z') = (y c - z s, y s + z c)."""
     c = math.cos(th)
     s = math.sin(th)
+    return q[1] * c - q[2] * s, q[1] * s + q[2] * c
+
+
+def _lowest_at(rels, th, rear):
+    """The foot point with the lowest z when the foot is pitched by
+    ``th``; of the ties the rearmost (``rear``) one wins.  This is the
+    point the foot turns about at the start of the heel roll and at the
+    start of the toe roll."""
+    best = None
+    for r in rels:
+        z = _rot_yz(r, th)[1]
+        if (best is None or z < best[0] - 1e-9
+                or (abs(z - best[0]) < 1e-9
+                    and ((rear and r[1] > best[1][1])
+                         or (not rear and r[1] < best[1][1])))):
+            best = (z, r)
+    return best[1]
+
+
+def _lowest_z(rels, th):
+    """The lowest z of the foot when it is pitched by ``th`` about the
+    ankle (rotation about world X, positive toe-down)."""
     lz = math.inf
-    cy = 0.0
-    for (x, y, z) in rels:
-        # rotation about the X axis: y' = y c - z s, z' = y s + z c
-        zp = y * s + z * c
-        if zp < lz:
-            lz = zp
-        cy += y * c - z * s
-    return lz, cy / len(rels)
+    for r in rels:
+        z = _rot_yz(r, th)[1]
+        if z < lz:
+            lz = z
+    return lz
 
 
 # --------------------------------------------------------------------------
@@ -182,42 +202,74 @@ def _foot_pitch_stats(rels, th):
 def _pitch(s):
     """Foot pitch over the planted phase s in [0, 1): heel first, flat
     sole, then leave over the toe."""
-    if s < _FLAT_END:
-        return _HEEL_ANGLE * (1.0 - _smooth(s / _FLAT_END))
-    if s < _TOE_END:
+    if s < _HEEL_END:
+        return _HEEL_ANGLE * (1.0 - _smooth(s / _HEEL_END))
+    if s < _TOE_START:
         return 0.0
-    return _TOE_ANGLE * _smooth((s - _TOE_END) / (1.0 - _TOE_END))
+    return _TOE_ANGLE * _smooth((s - _TOE_START) / (1.0 - _TOE_START))
+
+
+def _walk_data(rels, ankle):
+    """The per-side numbers the foot trajectory needs: the heel and toe
+    contact points, the ankle y at touchdown and at toe-off, and the heel
+    anchor y at touchdown.  The planted foot turns about its contact
+    point, and that point travels exactly with the ground (+Y at
+    ``speed``), so no point that touches ever slides."""
+    h = _lowest_at(rels, _HEEL_ANGLE, True)
+    t = _lowest_at(rels, _TOE_ANGLE, False)
+    ay_td = -_Y0 + 0.005                       # ankle y at touchdown
+    a0 = ay_td + _rot_yz(h, _HEEL_ANGLE)[0]    # heel anchor y at touchdown
+    ay_to = (a0 + 2.0 * _Y0 - h[1] + t[1]
+             - _rot_yz(t, _TOE_ANGLE)[0])      # ankle y at toe-off
+    return (rels, ankle, h, t, a0, ay_td, ay_to)
 
 
 def _walk_foot(phase, data):
     """Ankle position (x, y, z) and pitch of one foot at step ``phase``
-    in [0, 1) (0 = touchdown); the sole keeps exactly its target height
-    and the planted centroid moves exactly with the ground."""
-    rels, ankle = data
+    in [0, 1) (0 = touchdown).  Planted, the foot turns about the point
+    that touches and that point moves exactly with the ground; in the
+    air the sole follows a Hermite that leaves and arrives at the ground
+    speed, so the loop point has no velocity kink."""
+    rels, ankle, h, t, a0, ay_td, ay_to = data
     if phase < _STANCE:
         s = phase / _STANCE
         th = _pitch(s)
-        # the sole centroid travels exactly with the ground (+Y at speed)
-        cy = -_Y0 + 2.0 * _Y0 * s
-        lz, cfy = _foot_pitch_stats(rels, th)
-        ay = cy - cfy
-        az = -lz                               # lowest sole point on 0
+        if s < _HEEL_END:
+            # turning about the heel: the heel stays on the ground and
+            # travels with it
+            ay = a0 + 2.0 * _Y0 * s - _rot_yz(h, th)[0]
+            az = -_rot_yz(h, th)[1]
+        elif s < _TOE_START:
+            # flat sole: the whole foot travels with the ground
+            ay = a0 + 2.0 * _Y0 * s - h[1]
+            az = -h[2]
+            th = 0.0
+        else:
+            # turning about the toe: the toe stays on the ground and
+            # travels with it
+            ay = (a0 + 2.0 * _Y0 * _TOE_START - h[1] + t[1]
+                  + 2.0 * _Y0 * (s - _TOE_START) - _rot_yz(t, th)[0])
+            az = -_rot_yz(t, th)[1]
+        # never let any point of the sole sink into the ground
+        lz = _lowest_z(rels, th) + az
+        if lz < -0.0004:
+            az += -0.0004 - lz
         return (ankle[0], ay, az), th
     u = (phase - _STANCE) / (1.0 - _STANCE)
     # the pitch eases from the toe-off angle to the heel-up touchdown
     th = _TOE_ANGLE + (_HEEL_ANGLE - _TOE_ANGLE) * _smooth(u)
-    # the centroid follows a Hermite from +Y0 to -Y0 that leaves and
-    # arrives at the ground speed, so nothing kinks at the boundaries
+    # the ankle y follows a Hermite from the toe-off to the touchdown
+    # position that leaves and arrives at the ground speed
     m = (_WALK_SPEED / FPS) * ((1.0 - _STANCE) * _WALK_T)
-    cy = (_Y0 * (4.0 * u ** 3 - 6.0 * u ** 2 + 1.0)
-          + m * (2.0 * u ** 3 - 3.0 * u ** 2 + u))
-    lz, cfy = _foot_pitch_stats(rels, th)
-    ay = cy - cfy
+    ay = ((2.0 * u ** 3 - 3.0 * u ** 2 + 1.0) * ay_to
+          + (u ** 3 - 2.0 * u ** 2 + u) * m
+          + (-2.0 * u ** 3 + 3.0 * u ** 2) * ay_td
+          + (u ** 3 - u ** 2) * m)
     # the sole rises fast off the toe and clears ~5 cm mid-swing; the small
     # floor keeps the boundary frames out of the planted frames, where the
     # sole has to move exactly with the ground
     lift = max(_SWING_LIFT * math.sin(math.pi * u ** 0.7) ** 1.5, 0.006)
-    az = lift - lz
+    az = lift - _lowest_z(rels, th)
     return (ankle[0], ay, az), th
 
 
@@ -265,7 +317,9 @@ def _walk_pose(frame, f0, data):
             2.0 * math.pi * (p - _ARM_FRONT - _ARM_LEAD)))
         follow = _ELBOW_BEND * 0.4 * (0.5 + 0.5 * math.cos(
             2.0 * math.pi * (p - _ARM_FRONT - 2.0 * _ARM_LEAD)))
-        pose['upper_arm' + side] = ((0.0, 0.0, 0.0), (arm, 0.0, 0.0))
+        # a little abduction keeps the hands away from the thighs
+        abd = _ABDUCT if side == '.L' else -_ABDUCT
+        pose['upper_arm' + side] = ((0.0, 0.0, 0.0), (arm, 0.0, abd))
         pose['forearm' + side] = ((0.0, 0.0, 0.0), (bend, 0.0, 0.0))
         pose['hand' + side] = ((0.0, 0.0, 0.0), (follow, 0.0, 0.0))
     return pose
@@ -414,7 +468,7 @@ def make_actions(rig, mesh):
     data = {}
     for side in ('.L', '.R'):
         rels, ankle = _foot_data(mesh, side)
-        data[side] = (rels, ankle)
+        data[side] = _walk_data(rels, ankle)
 
     # every keyed bone poses with XYZ euler while the actions are built
     saved_modes = {}

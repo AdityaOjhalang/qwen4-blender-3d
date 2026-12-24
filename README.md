@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 7 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 8 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only three of seven accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only three of eight accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
@@ -49,12 +49,13 @@ Rules that changed on the way:
 | 1.4 Robot model | Pass after 2 fixes | 3 | 73 | 289 of 289, and judged by eye |
 | 1.2b Weight and animation checker | Pass on the first try | 1 | 17 | 57 of 57 |
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
-| 1.6 Idle, walk and wave | try 1 failed, fix running | 1 | 31 | 114 of 121 |
-| 1.7 to 1.11 | not started | | | |
+| 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
+| 1.7 Island terrain, rocks, water | running | | | |
+| 1.8 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 3 | 4 | 1 |
+| 3 | 5 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -81,6 +82,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![Four robots in different poses](docs/09-poses.png)
 
 *Four seeds posed with the skeleton: rest, crouch, wave, wide step. This render, with its scene and light, is all Qwen4's work.*
+
+![Eight moments of the final walk](docs/12-walk-final.png)
+
+*The accepted walk ([video](docs/walk.mp4)): heel strike, roll over the toe, no sliding, 1 m/s. Animation by Qwen4, scene by the judge.*
 
 ![Eight moments of the first walk](docs/10-walk-try1.png)
 
