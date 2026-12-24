@@ -1,12 +1,16 @@
 """Tests for studio/scene.py.  Run with the blender-run wrapper; exit 0
-= pass.  No rendering: for every seed 0..3 and every shot the built scene
-is checked with numbers -- the robot stands on the ground (its lowest
-sole point within 1 cm of island['height']), touches no tree, stone,
-water or house, the robot or the island fills the allowed share of the
-picture and stays completely inside it, at least 95 percent of the robot
-is visible in wave and walk, the camera is above the ground and inside
-nothing, the sun, world and colour settings are present, at most 6 CPU
-threads are used, and the same seed gives the same positions.
+= pass.  No rendering: for every seed 0..5 the hero is checked with
+numbers (the new hero rules: at least 80 percent of the house front and
+95 percent of the robot visible, the complete island inside the picture
+with a margin of at least 2 percent), for every seed 0..3 and every shot
+the built scene is checked with numbers -- the robot stands on the
+ground (its lowest sole point within 1 cm of island['height']), touches
+no tree, stone, water or house, the robot or the island fills the
+allowed share of the picture and stays completely inside it, at least 95
+percent of the robot is visible in wave and walk, the camera is above
+the ground and inside nothing, the sun, world and colour settings are
+present, at most 6 CPU threads are used, and the same seed gives the
+same positions.
 """
 
 import math
@@ -218,6 +222,70 @@ def _check_scene(tag, res):
         check(not cam.data.dof.use_dof, f"{tag}: hero has depth of field")
 
 
+def _check_hero_new(tag, res):
+    """The new hero rules, with numbers: at least 80 percent of the house
+    front and 95 percent of the robot visible from the camera, the
+    complete island (terrain, water, trees, house, rocks) inside the
+    picture with a margin of at least 2 percent, and the island still
+    filling 60 to 90 percent of its width."""
+    scene = bpy.context.scene
+    isl = res['island']
+    pl = res['plants']
+    hs = res['house']
+    cam = res['camera']
+    mesh = res['robot']['mesh']
+    dg = bpy.context.evaluated_depsgraph_get()
+    pts = []
+    for obj, stride in ((isl['terrain'], 23), (isl['water'], 3),
+                        (pl['trees'], 37), (hs['house'], 17),
+                        (isl['rocks'], 11)):
+        pts += [obj.matrix_world @ v.co
+                for v in list(obj.data.vertices)[::stride]]
+    us, vs = [], []
+    for p in pts:
+        c = world_to_camera_view(scene, cam, p)
+        us.append(c.x)
+        vs.append(c.y)
+    margin = min(min(us), 1.0 - max(us), min(vs), 1.0 - max(vs))
+    check(margin >= 0.02, f"{tag}: hero margin {margin:.3f} below 0.02")
+    # the house front face
+    fpts = scene_mod.front_points(hs)
+    fac = Vector((hs['facing'][0], hs['facing'][1], 0.0))
+    cam_loc = cam.matrix_world.translation
+    vis = 0
+    for p in fpts:
+        d = p - cam_loc
+        L = d.length
+        hit, loc, nrm, _i, o, _m = scene.ray_cast(
+            dg, cam_loc, d / L, distance=L + 0.5)
+        if hit and o is not None:
+            if (o.original.name in ('House', 'HouseGlow') and
+                    (nrm.dot(fac) > 0.3 or (loc - p).length < 0.15)):
+                vis += 1
+        else:
+            vis += 1
+    check(vis / len(fpts) >= 0.80,
+          f"{tag}: house front share {vis / len(fpts):.3f}")
+    # the robot
+    rpts, _em, _mw = _robot_pts(mesh, n=150)
+    vis = 0
+    tot = 0
+    for p in rpts:
+        d = p - cam_loc
+        L = d.length
+        tot += 1
+        if L < 1e-6:
+            vis += 1
+            continue
+        hit, loc, _n, _i, iobj, _m = scene.ray_cast(
+            dg, cam_loc, d / L, distance=L + 0.6)
+        if hit and iobj is not None and iobj.original is not mesh:
+            if (loc - cam_loc).length < L - 0.05:
+                continue
+        vis += 1
+    check(vis / tot >= 0.95, f"{tag}: hero robot share {vis / tot:.3f}")
+
+
 def _positions(res):
     rig = res['rig']
     cam = res['camera']
@@ -228,8 +296,14 @@ def _positions(res):
 
 
 def main():
+    for seed in range(6):
+        tag = f"seed {seed} hero"
+        print(tag, "...")
+        res = scene_mod.build_scene(seed=seed, shot='hero')
+        _check_scene(tag, res)
+        _check_hero_new(tag, res)
     for seed in range(4):
-        for shot in scene_mod.SHOTS:
+        for shot in ('wave', 'walk'):
             tag = f"seed {seed} {shot}"
             print(tag, "...")
             res = scene_mod.build_scene(seed=seed, shot=shot)

@@ -1,7 +1,7 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 11 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **paused** until Dec 25. 11 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
@@ -53,7 +53,7 @@ Rules that changed on the way:
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
 | 1.8a Trees and plants | Pass after 2 fixes | 3 | 82 | all |
 | 1.8b Little house | Pass after 1 fix, with one `TIME` stop | 2 | 129 | 2173 of 2173 |
-| 1.9 Scene, light, camera | try 1 failed (one of three pictures), fix running | 1 | 60 | 204 of 205 |
+| 1.9 Scene, light, camera | try 1 failed (one of three pictures), fix 1 paused | 1 | 96 | 204 of 205 |
 | 1.9b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
