@@ -9,11 +9,17 @@ into small EMIT images and comparing them:
 * cache: same arguments return the same material, no node pile-up;
 * determinism: same kind/params/seed give identical looks, another seed a
   different pattern;
-* surface glue: baking after bending the mesh or moving the object gives the
-  same image as at rest (the pattern does not swim);
-* edges vs flat: wear concentrates on convex edges, stays a minority;
+* surface glue: baking after bending the mesh with an armature or moving the
+  object gives the same image as at rest — for every kind and both channels
+  the mean difference stays below a tenth of the pattern's own standard
+  deviation (the pattern does not swim);
+* edges vs flat: a bevel of any width and segment count is worn to bare
+  metal over a fifth to a half of its area, the flats stay under 5 percent;
+* hazard stripes: diagonal (~45 degrees) on the side faces and straight;
 * metre scale: the same noise feature size on a 0.1 m and a 1 m part;
-* hazard stripes in both colours in comparable amounts.
+* hazard stripes in both colours in comparable amounts;
+* glow: a camera-facing object keeps a recognisable colour with a lighter
+  centre and a deeper coloured rim, not one flat white area.
 """
 
 import math
@@ -24,6 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import bpy
+from mathutils import Vector
 from studio import geo, mats
 
 FAILURES = []
@@ -249,67 +256,184 @@ pc = bake_input(other, obj, 'Base Color')
 check(mean_abs_diff(pa, pc) > 1e-3, "another seed gave the same pattern")
 drop(obj)
 
-# 4. surface glue: bending and moving must not change the baked pattern
-obj = geo.rounded_box('glue_box', (0.24, 0.24, 0.2), 0.02, segments=3)
-mats.prepare(obj)
-gmat = mats.make('painted_metal', color=ORANGE, seed=4, name='glue_m')
-obj.data.materials.append(gmat)
-rest = bake_input(gmat, obj, 'Base Color')
-moved = 0
-for v in obj.data.vertices:
-    if v.co.z > 0.0:
-        y, z = v.co.y, v.co.z
-        a = math.radians(35.0)
-        v.co.y = y * math.cos(a) - z * math.sin(a)
-        v.co.z = y * math.sin(a) + z * math.cos(a)
-        moved += 1
-check(moved > 0, "deformation moved nothing")
-obj.data.update()
-bent = bake_input(gmat, obj, 'Base Color')
-obj.location.x += 0.5
-obj.rotation_euler = (0.2, 0.0, 0.7)
-obj.data.update()
-moved_obj = bake_input(gmat, obj, 'Base Color')
+# 4. surface glue: the pattern is glued to the rest pose.  Bend the mesh
+# with an armature (a bone rotating the upper half) and move the object:
+# for every kind and both channels the baked image must stay put — the mean
+# difference between the rest bake and the bent bake stays below one tenth
+# of the pattern's own standard deviation.
+def make_bend_rig(obj, angle_deg=35.0):
+    """Armature that rotates the upper half of ``obj``; returns the armature
+    object.  The armature modifier only picks up vertex groups whose name
+    matches the bone name."""
+    arm_data = bpy.data.armatures.new('bend_arm')
+    arm = bpy.data.objects.new('bend_arm_obj', arm_data)
+    _SCENE.collection.objects.link(arm)
+    _activate(arm)
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm_data.edit_bones.new('bone')
+    eb.head = (0.0, 0.0, 0.0)
+    eb.tail = (0.2, 0.0, 0.0)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    mod = obj.modifiers.new('BendArmature', 'ARMATURE')
+    mod.object = arm
+    vg = obj.vertex_groups.new(name='bone')
+    vg.add([v.index for v in obj.data.vertices if v.co.z > 0.0], 1.0,
+           'REPLACE')
+    bone = arm.pose.bones['bone']
+    bone.rotation_mode = 'XYZ'
+    bone.rotation_euler = (math.radians(angle_deg), 0.0, 0.0)
+    bpy.context.view_layer.update()
+    return arm
 
 
-def bare_fraction(px):
-    """Fraction of texels showing bare metal instead of paint."""
-    n = len(px) // 4
-    bare = sum(1 for i in range(n) if px[4 * i + 2] > 0.25)
-    return bare / n
+def drop_arm(arm):
+    arm_data = arm.data
+    bpy.data.objects.remove(arm, do_unlink=True)
+    bpy.data.armatures.remove(arm_data)
 
 
-# A few texels at UV island borders shift with rasterisation; the pattern
-# itself (which texels are worn) must stay put.
-check(abs(bare_fraction(bent) - bare_fraction(rest)) < 0.02,
-      f"pattern swims when the mesh bends: worn fraction "
-      f"{bare_fraction(rest)} -> {bare_fraction(bent)}")
-check(abs(bare_fraction(moved_obj) - bare_fraction(rest)) < 0.02,
-      "pattern swims when the object moves")
-check(mean_abs_diff(rest, bent) < 0.02,
-      f"baked image changed too much under bending: "
-      f"{mean_abs_diff(rest, bent)}")
-drop(obj)
+glue_specs = [
+    ('painted_metal', dict(color=ORANGE)),
+    ('bare_metal', {}),
+    ('dark_metal', {}),
+    ('rubber', {}),
+    ('visor', dict(color=(0.1, 0.3, 0.6))),
+    ('glow', dict(color=(0.1, 0.8, 1.0), strength=4.0)),
+    ('hazard', dict(colors=[(0.8, 0.6, 0.05), (0.05, 0.05, 0.05)])),
+]
+for kind, params in glue_specs:
+    for channel in ('Base Color', 'Roughness'):
+        obj = geo.rounded_box(f'glue_{kind}', (0.4, 0.1, 0.1), 0.02,
+                              segments=3)
+        mats.prepare(obj)
+        mat = mats.make(kind, name=f'glue_m_{kind}', seed=4, **params)
+        rest = bake_input(mat, obj, channel)
+        arm = make_bend_rig(obj)
+        bent = bake_input(mat, obj, channel)
+        drop_arm(arm)
+        vals = [_channel(rest, i) for i in range(64 * 64)]
+        bvals = [_channel(bent, i) for i in range(64 * 64)]
+        _, sd = stats(vals)
+        limit = sd / 10.0
+        d = mean_abs_diff(vals, bvals)
+        check(d <= limit,
+              f"{kind} {channel}: pattern swims under armature bending: "
+              f"mean diff {d:.5f} vs limit {limit:.5f} (std {sd:.4f})")
+        # moving the whole object must not change anything either
+        obj.location.x += 0.5
+        obj.rotation_euler = (0.2, 0.0, 0.7)
+        obj.data.update()
+        moved_px = bake_input(mat, obj, channel)
+        mvals = [_channel(moved_px, i) for i in range(64 * 64)]
+        dm = mean_abs_diff(vals, mvals)
+        check(dm <= limit,
+              f"{kind} {channel}: pattern swims when the object moves: "
+              f"mean diff {dm:.5f} vs limit {limit:.5f}")
+        drop(obj)
 
-# 5. edges vs flat, and wear coverage
-obj = geo.rounded_box('wear_box', (0.3, 0.3, 0.24), 0.025, segments=3)
-mats.prepare(obj)
-wmat = mats.make('painted_metal', color=ORANGE, seed=6, name='wear_m')
-obj.data.materials.append(wmat)
-metal = bake_input(wmat, obj, 'Metallic', size=96)
-curv = bake_attribute(obj, 'mats_curv', size=96)
-met = [_channel(metal, i) for i in range(96 * 96)]
-cur = [_channel(curv, i) for i in range(96 * 96)]
-mm, mv = stats(met)
-check(0.002 < mm < 0.35, f"wear coverage {mm} not 'visible but minority'")
-check(max(met) > 0.5, "no fully worn spots")
-edge = [met[i] for i in range(len(cur)) if cur[i] > 0.32]
-flat = [met[i] for i in range(len(cur)) if cur[i] < 0.26]
-check(len(edge) > 200 and len(flat) > 200,
-      f"too few texels: edge {len(edge)} flat {len(flat)}")
-check(sum(edge) / len(edge) > sum(flat) / len(flat) + 0.05,
-      "wear not concentrated on edges")
-drop(obj)
+# 5. edges vs flat: a convex bevel is clearly worn to bare metal — roughly
+# a fifth to a half of the bevel area — for every bevel width and segment
+# count, while the flats stay painted (chips and scratches below 5 percent)
+def wear_coverage(radius, segments):
+    """(bevel metal fraction, bevel texel share, flat metal fraction) of a
+    0.3 m rounded box with a ``radius`` bevel of ``segments`` steps."""
+    obj = geo.rounded_box(f'wear_{radius}_{segments}', (0.3, 0.3, 0.3),
+                          radius, segments=segments)
+    mats.prepare(obj)
+    wmat = mats.make('painted_metal', color=ORANGE, seed=6,
+                     name=f'wear_m_{radius}_{segments}')
+    metal = bake_input(wmat, obj, 'Metallic', size=96)
+    edge_attr = bake_attribute(obj, 'mats_edge', size=96)
+    n = 96 * 96
+    bevel_metal = flat_metal = n_bevel = n_flat = 0
+    for i in range(n):
+        m = _channel(metal, i)
+        e = _channel(edge_attr, i)
+        if e > 0.53:          # bevel strip (attribute sits in a wide gap
+            n_bevel += 1      # between flat and strip values here)
+            if m > 0.5:
+                bevel_metal += 1
+        elif e < 0.47:
+            n_flat += 1
+            if m > 0.5:
+                flat_metal += 1
+    drop(obj)
+    return (bevel_metal / max(n_bevel, 1), n_bevel / n,
+            flat_metal / max(n_flat, 1))
+
+
+for radius, segments in [(0.03, 4), (0.005, 1), (0.005, 3), (0.005, 6),
+                         (0.03, 1), (0.03, 3), (0.03, 6)]:
+    bev, share, flat = wear_coverage(radius, segments)
+    check(0.20 <= bev <= 0.50,
+          f"bevel {radius} m / {segments} seg: metal on the bevel {bev:.3f} "
+          f"not in [0.2, 0.5]")
+    check(flat < 0.05,
+          f"bevel {radius} m / {segments} seg: metal on the flats "
+          f"{flat:.4f} >= 0.05")
+    if (radius, segments) == (0.03, 4):
+        check(share > 0.15,
+              f"bevel classification found too few texels ({share:.3f})")
+
+# 5b. hazard stripes: diagonal (about 45 degrees) on the side faces and
+# straight — on a vertical face the stripe mask must be constant along the
+# (x, -z) diagonal and vary along the (x, z) diagonal
+S = 0.3
+mesh = bpy.data.meshes.new('vgrid')
+n = 32
+verts = [(-S / 2 + S * i / n, 0.0, -S / 2 + S * j / n)
+         for i in range(n + 1) for j in range(n + 1)]
+faces = []
+for i in range(n):
+    for j in range(n):
+        a = i * (n + 1) + j
+        faces.append((a, a + 1, a + n + 2, a + n + 1))
+mesh.from_pydata(verts, [], faces)
+mesh.update()
+uv = mesh.uv_layers.new(name='UVMap')
+for li in range(len(mesh.loops)):
+    co = mesh.vertices[mesh.loops[li].vertex_index].co
+    uv.data[li].uv = (co.x / S + 0.5, co.z / S + 0.5)
+vobj = bpy.data.objects.new('vgrid', mesh)
+_SCENE.collection.objects.link(vobj)
+mats.prepare(vobj)
+hmat = mats.make('hazard', colors=[(0.8, 0.6, 0.05), (0.05, 0.05, 0.05)],
+                 seed=8, name='hz_dir')
+vp = bake_input(hmat, vobj, 'Base Color', size=64)
+
+
+def is_yellow(px, i):
+    r, g, b = px[4 * i], px[4 * i + 1], px[4 * i + 2]
+    return 1.0 if (r > 0.3 and g > 0.2 and b < 0.2 * max(r, 1e-6) + 0.05) \
+        else 0.0
+
+
+# texel (col, row) <-> surface point x = S*(u-0.5), z = S*(v-0.5)
+def yellow_at(col, row):
+    if not (0 <= col < 64 and 0 <= row < 64):
+        return None
+    return is_yellow(vp, row * 64 + col)
+
+
+t = 4  # texels: about half a stripe period along the diagonal
+d_along = []   # along (x, z): stripes cross this direction -> must vary
+d_across = []  # along (x, -z): parallel to the stripes -> must be constant
+for col in range(8, 56):
+    for row in range(8, 56):
+        a = yellow_at(col, row)
+        b = yellow_at(col + t, row + t)
+        c = yellow_at(col + t, row - t)
+        if a is None or b is None or c is None:
+            continue
+        d_along.append(abs(a - b))
+        d_across.append(abs(a - c))
+check(sum(d_along) / max(len(d_along), 1) > 0.15,
+      "hazard stripes do not vary along the face diagonal "
+      f"({sum(d_along) / max(len(d_along), 1):.3f})")
+check(sum(d_across) / max(len(d_across), 1) < 0.05,
+      "hazard stripes zigzag across the face diagonal "
+      f"({sum(d_across) / max(len(d_across), 1):.3f})")
+drop(vobj)
 
 # 6. metre scale: same feature size on a 0.1 m and a 1 m part
 mat_s = mats.make('painted_metal', color=ORANGE, seed=9, name='scale_m')
@@ -365,17 +489,92 @@ drop(obj)
 obj = geo.rounded_box('pr_box', (0.3, 0.3, 0.24), 0.025, segments=3)
 mats.prepare(obj)
 first = [d.value for d in obj.data.attributes['mats_curv'].data]
+edge_first = [d.value for d in obj.data.attributes['mats_edge'].data]
 mats.prepare(obj)
 second = [d.value for d in obj.data.attributes['mats_curv'].data]
+edge_second = [d.value for d in obj.data.attributes['mats_edge'].data]
 near(max_diff(first, second), 0.0, 1e-9, "prepare is not repeatable")
+near(max_diff(edge_first, edge_second), 0.0, 1e-9,
+     "prepare is not repeatable (mats_edge)")
 check(all(-1.0 <= v <= 1.0 for v in first), "curvature out of [-1, 1]")
 check(max(first) > 0.2 and min(first) < 0.2,
       "curvature does not span flat and convex")
+check(all(0.0 <= v <= 1.0 for v in edge_first),
+      "edge attribute out of [0, 1]")
+check(max(edge_first) > 0.5, "edge attribute never reaches the bevel strip")
 rest_attr = obj.data.attributes['mats_rest']
 v0 = obj.data.vertices[0].co
 check(tuple(rest_attr.data[0].vector) == tuple(v0),
       "mats_rest does not store the rest position")
 drop(obj)
+
+# 10. glow: on an object that faces the camera the colour stays clearly
+# recognisable (not one flat white area): a lighter, paler centre and a
+# deeper, darker coloured rim.  The scene is cleared first: the startup
+# file's default cube would otherwise block the view.
+for ob in list(_SCENE.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+sph = geo.capsule('glow_sph', 0.5, 1.0, segments=32, rings=16)
+geo.shade_smooth(sph, 40.0)
+gmat = mats.make('glow', color=(0.1, 0.8, 1.0), strength=4.0, seed=21,
+                 name='glow_test_mat')
+sph.data.materials.append(gmat)
+mats.prepare(sph)
+saved_samples = _SCENE.cycles.samples
+_SCENE.cycles.samples = 16
+_SCENE.cycles.use_denoising = False
+_SCENE.render.resolution_x = 64
+_SCENE.render.resolution_y = 64
+_SCENE.view_settings.view_transform = 'AgX'
+world = _SCENE.world or bpy.data.worlds.new('glow_world')
+_SCENE.world = world
+world.use_nodes = True
+world.node_tree.nodes['Background'].inputs['Color'].default_value = (0, 0, 0, 1)
+world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0
+cam_data = bpy.data.cameras.new('glow_cam')
+cam_data.lens = 50.0
+cam = bpy.data.objects.new('glow_cam', cam_data)
+_SCENE.collection.objects.link(cam)
+cam.location = (0.0, -3.0, 0.0)
+d = Vector((0.0, 0.0, 0.0)) - cam.location
+cam.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+_SCENE.camera = cam
+glow_png = os.path.join(ROOT, 'tmp', 'glow_test.png')
+os.makedirs(os.path.dirname(glow_png), exist_ok=True)
+_SCENE.render.filepath = glow_png
+_SCENE.render.image_settings.file_format = 'PNG'
+bpy.ops.render.render(write_still=True)
+gimg = bpy.data.images.load(glow_png)
+gpx = list(gimg.pixels[:])
+bpy.data.images.remove(gimg)
+os.remove(glow_png)
+_SCENE.cycles.samples = saved_samples
+_SCENE.cycles.use_denoising = True
+
+
+def gpx_at(col, row):
+    i = (row * 64 + col) * 4
+    return gpx[i], gpx[i + 1], gpx[i + 2]
+
+
+centre = gpx_at(32, 32)
+rim = gpx_at(18, 32)
+check(centre[2] > 1.4 * centre[0],
+      f"glow centre is not recognisably coloured: {tuple(round(c, 3) for c in centre)}")
+check(rim[2] > 2.0 * rim[0],
+      f"glow rim is not a deeper colour: {tuple(round(c, 3) for c in rim)}")
+lc = sum(centre) / 3.0
+lr = sum(rim) / 3.0
+check(lr < 0.9 * lc,
+      f"glow rim is not darker than the centre: {lr:.3f} vs {lc:.3f}")
+inside = [gpx_at(c, r) for c in range(19, 46) for r in range(19, 46)]
+lums = [sum(p) / 3.0 for p in inside]
+ml, _ = stats(lums)
+check(stats(lums)[1] > 0.03,
+      f"glow renders as one flat area (std {stats(lums)[1]:.4f})")
+drop(sph)
+bpy.data.objects.remove(cam, do_unlink=True)
+bpy.data.cameras.remove(cam_data)
 
 print("checks done,", len(FAILURES), "failures")
 sys.exit(1 if FAILURES else 0)

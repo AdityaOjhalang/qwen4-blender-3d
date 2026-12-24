@@ -49,8 +49,8 @@ bg.inputs['Strength'].default_value = 1.0
 
 # ------------------------------------------------------------------ floor
 floor_mesh = bpy.data.meshes.new("floor_mesh")
-floor_mesh.from_pydata([(-6, -6, 0), (6, -6, 0), (6, 6, 0), (-6, 6, 0)],
-                       [], [(0, 1, 2, 3)])
+floor_mesh.from_pydata([(-14, -14, 0), (14, -14, 0), (14, 14, 0),
+                        (-14, 14, 0)], [], [(0, 1, 2, 3)])
 floor_mesh.update()
 floor = bpy.data.objects.new("floor", floor_mesh)
 scene.collection.objects.link(floor)
@@ -64,10 +64,10 @@ fb.inputs['Specular IOR Level'].default_value = 0.3
 floor.data.materials.append(floor_mat)
 
 # ------------------------------------------------------------------ parts
-DX = 0.95          # column spacing
-BOX = (0.30, 0.30, 0.24)
+DX = 1.14          # column spacing
+BOX = (0.46, 0.46, 0.36)
 # two rows so the frame is not mostly empty floor: 4 behind, 3 in front
-ROWS = [(0, 0.50, 4), (1, -0.45, 3)]
+ROWS = [(0, 0.66, 4), (1, -0.62, 3)]
 
 
 def place(ob, x, y, z):
@@ -86,7 +86,7 @@ specs = [
     ("dark_metal", dict(seed=7)),
     ("rubber", dict(seed=11)),
     ("visor", dict(color=(0.10, 0.32, 0.62), seed=13)),
-    ("glow", dict(color=(1.0, 0.55, 0.12), strength=4.0, seed=17)),
+    ("glow", dict(color=(1.0, 0.32, 0.03), strength=6.0, seed=17)),
     ("hazard", dict(colors=[(0.80, 0.62, 0.04), (0.035, 0.035, 0.04)],
                     seed=19)),
 ]
@@ -97,16 +97,17 @@ for i, (kind, params) in enumerate(specs):
     x = (k - (count - 1) / 2.0) * DX
     mat = mats.make(kind, name=f"sheet_{kind}", **params)
     # rounded box with an inset panel on top
-    box = geo.rounded_box(f"box_{kind}", BOX, 0.025, segments=3)
-    geo.inset_panel(box, (0, 0, 1), 0.055, 0.012)
+    box = geo.rounded_box(f"box_{kind}", BOX, 0.04, segments=3)
+    geo.inset_panel(box, (0, 0, 1), 0.085, 0.018)
     geo.shade_smooth(box, 40.0)
-    place(box, x - 0.19, y, BOX[2] / 2.0)
+    place(box, x - 0.24, y, BOX[2] / 2.0)
     box.data.materials.append(mat)
     mats.prepare(box)
     # bevelled cylinder
-    cyl = geo.cylinder(f"cyl_{kind}", 0.105, 0.26, segments=40, bevel=0.02)
+    cyl = geo.cylinder(f"cyl_{kind}", 0.155, 0.40, segments=48, bevel=0.03,
+                       bevel_segments=3)
     geo.shade_smooth(cyl, 40.0)
-    place(cyl, x + 0.21, y + 0.03, 0.13)
+    place(cyl, x + 0.27, y + 0.04, 0.20)
     cyl.data.materials.append(mat)
     mats.prepare(cyl)
 
@@ -131,11 +132,11 @@ area_light("rim", (0.5, 2.8, 2.4), (0, 0.2, 0.2), 380.0, 2.2)
 
 # ------------------------------------------------------------------ camera
 cam_data = bpy.data.cameras.new("camera")
-cam_data.lens = 40.0
+cam_data.lens = 45.0
 cam = bpy.data.objects.new("camera", cam_data)
 scene.collection.objects.link(cam)
-cam.location = (0.0, -3.9, 1.45)
-look_at(cam, (0.0, 0.05, 0.14))
+cam.location = (0.0, -5.0, 2.35)
+look_at(cam, (0.0, 0.1, 0.10))
 scene.camera = cam
 
 # ------------------------------------------------------------------ render

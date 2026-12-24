@@ -44,7 +44,7 @@ Rules that changed on the way:
 | 1.1a Modelling library, geometry | Pass after 1 fix | 2, plus 2 `TIME` stops shared with 1.1b | 104 | all pass |
 | 1.1b UV unwrapping | Pass after 1 fix | 2 | 68 | 1297 of 1297, with 1.1a |
 | 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
-| 1.3 Robot materials | try 1 failed, fix running | 1 | 24 | 76 of 89 |
+| 1.3 Robot materials | fix 1 failed, fix 2 running | 2 | 69 | 93 of 97 |
 | 1.2b, 1.4 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |

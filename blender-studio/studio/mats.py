@@ -12,14 +12,18 @@ sizes are in metres of rest-pose position, so they do not stretch with object
 size and there are no UV seams (UVs are not used at all).
 
 ``prepare(obj)`` must be called once on a finished mesh in its rest pose.
-It stores three attributes on the mesh:
+It stores four attributes on the mesh:
 
 ``mats_rest``  FLOAT_VECTOR, rest-pose local coordinates (texture space),
 ``mats_ok``    FLOAT, 1.0 where the mesh was prepared (materials fall back to
                object coordinates when it is missing),
 ``mats_curv``  FLOAT, per-vertex mean signed dihedral angle in radians
                (positive on convex edges, negative in crevices, ~0 on flat
-               areas): drives paint wear and dirt.
+               areas): drives dirt in crevices,
+``mats_edge``  FLOAT, per-vertex mean dihedral angle divided by the largest
+               convex edge angle of the mesh: ~1 across a bevel strip, well
+               below 1 on flat areas and on smoothly curved sides, whatever
+               the bevel width or segment count.  Drives paint wear.
 
 Only ``bpy`` is used; no selection, mode or active object dependencies.
 """
@@ -37,6 +41,7 @@ KINDS = ("painted_metal", "bare_metal", "dark_metal", "rubber",
 _ATTR_REST = "mats_rest"
 _ATTR_OK = "mats_ok"
 _ATTR_CURV = "mats_curv"
+_ATTR_EDGE = "mats_edge"
 
 _BARE = (0.48, 0.49, 0.51)          # bare metal revealed under paint
 _CACHE = {}                          # key -> Material
@@ -120,7 +125,11 @@ def _mix(nt, dtype, fac, a, b):
         _link(nt, b, node.inputs[3])
         return node.outputs[0]
     if dtype == 'VECTOR':
-        _link(nt, fac, node.inputs[1])
+        # the vector-mode factor is the FLOAT socket (inputs[0]); the
+        # Factor_Vector socket (inputs[1]) is ignored by Cycles, so linking
+        # the prepared flag there would silently leave the factor at 0.5 and
+        # let object coordinates leak in (patterns would swim under bending)
+        _link(nt, fac, node.inputs[0])
         _link(nt, a, node.inputs[4])
         _link(nt, b, node.inputs[5])
         return node.outputs[1]
@@ -160,6 +169,11 @@ def _curv(nt):
     return node.outputs['Fac']
 
 
+def _edge(nt):
+    node = _n(nt, 'ShaderNodeAttribute', attribute_name=_ATTR_EDGE)
+    return node.outputs['Fac']
+
+
 def _noise(nt, vec, scale, w, detail=4.0, roughness=0.5, distortion=0.0):
     node = _n(nt, 'ShaderNodeTexNoise', noise_dimensions='4D')
     _link(nt, vec, node.inputs['Vector'])
@@ -191,19 +205,31 @@ def _bsdf(nt):
 
 
 # ----------------------------------------------------------------- builders
-def _wear_layers(nt, V, curv, w):
-    """(wear, dirt) float sockets shared by the painted kinds: wear on convex
-    edges broken up by noise, dirt in crevices, both patchy."""
-    ew = _maprange(nt, curv, 0.28, 0.45, 0.0, 1.0)
-    brk = _maprange(nt, _noise(nt, V, 55.0, w + 3.1, detail=3.0),
-                    0.30, 0.62, 0.15, 1.0)
+def _wear_layers(nt, V, curv, edge, w):
+    """(wear, dirt) float sockets shared by the painted kinds: convex edges
+    worn to bare metal in irregular patches, a few larger chips and fine
+    scratches on the flats, dirt in crevices.
+
+    ``edge`` is the per-vertex mean dihedral divided by the mesh's largest
+    convex edge angle (see ``prepare``): it is ~1 over a bevel strip and well
+    below 1 on flats and smoothly curved sides for any bevel width or
+    segment count, so one threshold pair works for every bevel."""
+    ew = _maprange(nt, edge, 0.50, 0.56, 0.0, 1.0)
+    brk = _maprange(nt, _noise(nt, V, 34.0, w + 3.1, detail=3.0),
+                    0.46, 0.60, 0.0, 1.0)
     wear = _math(nt, 'MULTIPLY', ew, brk)
-    sc = _maprange(nt, _noise(nt, V, 26.0, w + 7.7, detail=6.0,
-                              roughness=0.75), 0.63, 0.70, 0.0, 1.0)
-    chips = _maprange(nt, _noise(nt, V, 90.0, w + 9.9, detail=2.0),
+    # a few larger chips on the flats
+    chips = _maprange(nt, _noise(nt, V, 14.0, w + 9.9, detail=2.0),
                       0.66, 0.74, 0.0, 1.0)
-    wear = _math(nt, 'MAXIMUM', wear, sc)
+    # fine scratches: noise stretched along one axis reads as thin marks
+    smap = _n(nt, 'ShaderNodeMapping')
+    _link(nt, V, smap.inputs['Vector'])
+    smap.inputs['Scale'].default_value = (1.0, 0.05, 1.0)
+    scratch = _maprange(nt, _noise(nt, smap.outputs['Vector'], 55.0,
+                                   w + 7.7, detail=2.0, roughness=0.6),
+                        0.70, 0.78, 0.0, 1.0)
     wear = _math(nt, 'MAXIMUM', wear, chips)
+    wear = _math(nt, 'MAXIMUM', wear, scratch)
     cd = _maprange(nt, curv, -0.10, -0.35, 0.0, 1.0)
     dirt = _math(nt, 'MULTIPLY', cd,
                  _maprange(nt, _noise(nt, V, 6.5, w + 11.3),
@@ -215,21 +241,21 @@ def _build_painted(nt, w, color, stripes=None):
     """painted_metal, or hazard when ``stripes`` gives (c1, c2, width)."""
     V = _coords(nt)
     curv = _curv(nt)
+    edge = _edge(nt)
     bsdf = _bsdf(nt)
-    wear, dirt = _wear_layers(nt, V, curv, w)
+    wear, dirt = _wear_layers(nt, V, curv, edge, w)
 
     if stripes is None:
         base_col = color
     else:
         c1, c2, width = stripes
+        # (1,1,1)/sqrt(3): on every axis-aligned face of a box the stripes
+        # cross at 45 degrees and stay straight (no noise perturbation,
+        # which would zigzag them inside inset panels)
         dot = _n(nt, 'ShaderNodeVectorMath', operation='DOT_PRODUCT')
         _link(nt, V, dot.inputs[0])
-        dot.inputs[1].default_value = (0.70710678, 0.70710678, 0.0)
+        dot.inputs[1].default_value = (0.57735027, 0.57735027, 0.57735027)
         s = dot.outputs['Value']
-        pert = _math(nt, 'MULTIPLY',
-                     _math(nt, 'SUBTRACT', _noise(nt, V, 3.0, w + 5.5), 0.5),
-                     0.02)
-        s = _math(nt, 'ADD', s, pert)
         # true modulo (result in [0, width) for any sign of s): the Math
         # MODULO node follows the sign of the dividend
         k = _math(nt, 'FLOOR', _math(nt, 'DIVIDE', s, width))
@@ -346,16 +372,31 @@ def _build_visor(nt, w, color):
 
 
 def _build_glow(nt, w, color, strength):
+    V = _coords(nt)
     bsdf = _bsdf(nt)
     _link(nt, tuple(c * 0.12 for c in color), bsdf.inputs['Base Color'])
-    _link(nt, color, bsdf.inputs['Emission Color'])
     bsdf.inputs['Metallic'].default_value = 0.0
     bsdf.inputs['Roughness'].default_value = 0.32
     bsdf.inputs['IOR'].default_value = 1.45
     fresnel = _n(nt, 'ShaderNodeFresnel')
     fresnel.inputs['IOR'].default_value = 1.45
-    k = _maprange(nt, fresnel.outputs['Fac'], 0.0, 1.0, 1.0, 0.45)
-    _link(nt, _math(nt, 'MULTIPLY', k, strength),
+    # rim factor: 0 where the surface faces the viewer, 1 at grazing angles;
+    # widened over the fresnel range so the gradient is visible on an object
+    # that faces the camera
+    g = _maprange(nt, fresnel.outputs['Fac'], 0.04, 0.20, 0.0, 1.0)
+    # deeper (more saturated, darker) towards the rim, full colour in the
+    # centre; the centre is brighter through the strength, which keeps the
+    # hue recognisable instead of blowing out to flat white
+    deep = tuple(c * 0.45 for c in color)
+    _link(nt, _mix(nt, 'RGBA', g, color, deep), bsdf.inputs['Emission Color'])
+    # radiance kept modest relative to the requested strength (a full
+    # strength x colour would clip every channel and read as white) with a
+    # gentle surface-locked variation so the surface is not one flat area
+    flick = _maprange(nt, _noise(nt, V, 9.0, w + 61.3, detail=3.0),
+                      0.30, 0.70, 0.85, 1.15)
+    k = _math(nt, 'ADD', 1.25, _math(nt, 'MULTIPLY', g, -0.90))
+    _link(nt, _math(nt, 'MULTIPLY', _math(nt, 'MULTIPLY', k, flick),
+                    strength * 0.16),
           bsdf.inputs['Emission Strength'])
 
 
@@ -484,7 +525,10 @@ def prepare(obj):
     ok = _float_attr(mesh, _ATTR_OK)
     for i in range(len(mesh.vertices)):
         ok.data[i].value = 1.0
-    # mean signed dihedral angle per vertex (radians)
+    # mean signed dihedral angle per vertex (radians), and per-vertex edge
+    # wear drive: the mean divided by the largest convex edge angle of the
+    # mesh, so a bevel strip reads ~1 and flats/smooth sides read low for
+    # any bevel width or segment count
     bm = None
     try:
         bm = bmesh.new()
@@ -492,6 +536,7 @@ def prepare(obj):
         bm.verts.ensure_lookup_table()
         acc = [0.0] * len(bm.verts)
         cnt = [0] * len(bm.verts)
+        vmax = 0.0
         for e in bm.edges:
             lf = e.link_faces
             if len(lf) != 2:
@@ -509,6 +554,8 @@ def prepare(obj):
             else:
                 ang = e.calc_face_angle()
                 sg = ang if s > 0.0 else -ang
+            if sg > vmax:
+                vmax = sg
             i0, i1 = e.verts[0].index, e.verts[1].index
             acc[i0] += sg
             cnt[i0] += 1
@@ -517,6 +564,10 @@ def prepare(obj):
         curv = _float_attr(mesh, _ATTR_CURV)
         for i in range(len(bm.verts)):
             curv.data[i].value = acc[i] / cnt[i] if cnt[i] else 0.0
+        edge = _float_attr(mesh, _ATTR_EDGE)
+        for i in range(len(bm.verts)):
+            mean = acc[i] / cnt[i] if cnt[i] else 0.0
+            edge.data[i].value = mean / vmax if vmax > 0.0 else 0.0
     finally:
         if bm is not None:
             bm.free()
