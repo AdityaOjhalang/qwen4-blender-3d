@@ -23,6 +23,17 @@ stretch with object size.
             shore and in the waterfall from the per-point attribute
             ``nd_foam`` (0..1) mixed over a transparent base, so it reads
             well over the pond bottom.
+
+Four further kinds serve the plants generator (studio/plants.py); they read
+the optional per-point attribute ``nd_tone`` (0..1) when the mesh carries
+it -- brighter towards the top and outside of a crown, up a grass blade,
+towards a petal tip -- and fall back to a neutral tone without it:
+``bark``    warm brown trunk and branch bark with vertical streaks.
+``leaves``  stylised leaf masses and cards: deep shaded green inside and
+            below, bright yellow-green on top and outside, noisy variation.
+``grass``   grass blades: dark at the root, bright at the tip.
+``flower``  flower petals in a ``color`` param (RGB triple), lighter and
+            darker with noise.
 """
 
 import math
@@ -31,11 +42,13 @@ import bpy
 
 __all__ = ["make", "KINDS"]
 
-KINDS = ("ground", "rock", "water")
+KINDS = ("ground", "rock", "water", "bark", "leaves", "grass", "flower")
 
 # optional per-point float attributes the island generator writes
 _ATTR_DIRT = "nd_dirt"
 _ATTR_FOAM = "nd_foam"
+# optional per-point float attribute the plants generator writes
+_ATTR_TONE = "nd_tone"
 
 _CACHE = {}
 
@@ -313,17 +326,113 @@ def _build_water(nt, w):
         bsdf.inputs['Transmission'].default_value = 0.85
 
 
+def _build_bark(nt, w):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    # vertical streaks: noise stretched along z reads as bark grain
+    smap = _n(nt, 'ShaderNodeMapping')
+    _link(nt, V, smap.inputs['Vector'])
+    smap.inputs['Scale'].default_value = (9.0, 9.0, 1.0)
+    streak = _noise(nt, smap.outputs['Vector'], 1.6, w + 31.7, detail=3.0)
+    grain = _noise(nt, V, 14.0, w + 32.9, detail=2.0)
+    col = _mixc(nt, streak, (0.130, 0.085, 0.055), (0.300, 0.215, 0.140))
+    col = _mixc(nt, _maprange(nt, grain, 0.60, 0.85, 0.0, 0.5),
+                col, (0.090, 0.060, 0.045))
+    rough = _maprange(nt, streak, 0.0, 1.0, 0.80, 0.93)
+    _link(nt, col, bsdf.inputs['Base Color'])
+    _link(nt, rough, bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf,
+          _math(nt, 'ADD',
+                _math(nt, 'MULTIPLY', streak, 0.6),
+                _math(nt, 'MULTIPLY', grain, 0.4)),
+          0.012, 0.45)
+
+
+def _build_leaves(nt, w):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    tone = _attr(nt, _ATTR_TONE)
+    n1 = _noise(nt, V, 3.0, w + 41.3, detail=2.0)
+    n2 = _noise(nt, V, 9.0, w + 42.7, detail=2.0)
+    dark = (0.035, 0.100, 0.030)
+    mid = (0.085, 0.235, 0.055)
+    bright = (0.280, 0.460, 0.100)
+    col = _mixc(nt, tone, dark, mid)
+    col = _mixc(nt, _maprange(nt, tone, 0.55, 0.95, 0.0, 0.85),
+                col, bright)
+    col = _mixc(nt, _math(nt, 'MULTIPLY', n2, 0.30), col,
+                (0.140, 0.320, 0.070))
+    col = _mixc(nt, _math(nt, 'MULTIPLY', n1, 0.25), col,
+                (0.060, 0.170, 0.040))
+    rough = _maprange(nt, n1, 0.0, 1.0, 0.55, 0.75)
+    _link(nt, col, bsdf.inputs['Base Color'])
+    _link(nt, rough, bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+    _bump(nt, bsdf, n2, 0.008, 0.25)
+
+
+def _build_grass(nt, w):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    tone = _attr(nt, _ATTR_TONE)
+    n1 = _noise(nt, V, 5.0, w + 51.1, detail=2.0)
+    col = _mixc(nt, tone, (0.050, 0.135, 0.035), (0.300, 0.480, 0.110))
+    col = _mixc(nt, _math(nt, 'MULTIPLY', n1, 0.35), col,
+                (0.180, 0.360, 0.070))
+    rough = _maprange(nt, n1, 0.0, 1.0, 0.60, 0.78)
+    _link(nt, col, bsdf.inputs['Base Color'])
+    _link(nt, rough, bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+
+
+def _build_flower(nt, w, color):
+    V = _coords(nt)
+    bsdf = _bsdf(nt)
+    if color is None:
+        color = (0.92, 0.70, 0.10)
+    tone = _attr(nt, _ATTR_TONE)
+    n1 = _noise(nt, V, 18.0, w + 61.7, detail=2.0)
+    light = tuple(min(1.0, c * 1.25 + 0.10) for c in color)
+    deep = tuple(c * 0.55 for c in color)
+    col = _mixc(nt, _math(nt, 'MULTIPLY', tone, 0.5), color, light)
+    col = _mixc(nt, _maprange(nt, n1, 0.35, 0.75, 0.0, 0.45),
+                col, deep)
+    rough = _maprange(nt, n1, 0.0, 1.0, 0.45, 0.65)
+    _link(nt, col, bsdf.inputs['Base Color'])
+    _link(nt, rough, bsdf.inputs['Roughness'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    bsdf.inputs['IOR'].default_value = 1.45
+
+
 # -------------------------------------------------------------------- make
 def make(kind, name=None, seed=0, **params):
     """Return a material of ``kind``; see the module docstring.  Raises
-    ValueError for an unknown kind, a non-int seed or unknown params."""
+    ValueError for an unknown kind, a non-int seed or unknown params.
+    ``flower`` takes one optional param: ``color``, an RGB triple."""
     if kind not in KINDS:
         raise ValueError(f"unknown material kind {kind!r}; "
                          f"expected one of {KINDS}")
     seed = _int(seed, "seed")
+    color = None
     for k in params:
+        if kind == 'flower' and k == 'color':
+            continue
         raise ValueError(f"{kind} takes no param {k!r}")
-    key = (kind, seed, name)
+    if kind == 'flower' and 'color' in params:
+        color = params['color']
+        try:
+            color = tuple(float(c) for c in color)
+        except (TypeError, ValueError):
+            raise ValueError(f"flower color must be a sequence of 3 numbers, "
+                             f"got {color!r}")
+        if len(color) != 3 or not all(0.0 <= c <= 1.0 for c in color):
+            raise ValueError(f"flower color must be 3 numbers in [0, 1], "
+                             f"got {color!r}")
+    key = (kind, seed, name, color)
     mat = _CACHE.get(key)
     if mat is not None:
         return mat
@@ -337,7 +446,15 @@ def make(kind, name=None, seed=0, **params):
         _build_ground(nt, w)
     elif kind == 'rock':
         _build_rock(nt, w)
-    else:
+    elif kind == 'water':
         _build_water(nt, w)
+    elif kind == 'bark':
+        _build_bark(nt, w)
+    elif kind == 'leaves':
+        _build_leaves(nt, w)
+    elif kind == 'grass':
+        _build_grass(nt, w)
+    else:
+        _build_flower(nt, w, color)
     _CACHE[key] = mat
     return mat

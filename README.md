@@ -51,7 +51,7 @@ Rules that changed on the way:
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
-| 1.8a Trees and plants | running | | | |
+| 1.8a Trees and plants | try 1 failed on looks, fix running | 1 | 34 | 481 of 482 |
 | 1.8b to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
@@ -103,6 +103,10 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![First island](docs/13-island-try1.png)
 
 *Island, try 1, Qwen4's own render. The top works, but the rock looks like cloth and the waterfall like a paper strip. From [another side](docs/14-island-try1-side.png) it is worse: a round plate on streaky folds.*
+
+![First trees and plants](docs/18-plants-try1.png)
+
+*Trees and plants, try 1. The placement is right, but the leaves look like boulders and the conifers like poles with balls. Camera and light by the judge.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 
