@@ -21,5 +21,7 @@ It prints the script's output and returns its exit code. Script args are in `sys
 - Write all the code yourself in this session. Do not delegate to other agents or models.
 - Change only the files your task names. If another file has a bug that blocks you, say so in your final message.
 - Prove it works by running it. Do not claim anything you did not run. Never weaken a test to make it pass.
-- No git commands. Stop every process you start. Finish within 20 minutes.
+- Temporary probe scripts go in `tmp/`. Delete them at the end.
+- If an approach still fails after about 15 minutes, switch to a simpler one.
+- No git commands. Stop every process you start. Finish within 45 minutes. Run your code after each small part, not only at the end.
 - Final message: at most 12 lines: what works, what does not, the command you ran and its result.

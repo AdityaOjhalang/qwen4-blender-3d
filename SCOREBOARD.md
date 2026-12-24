@@ -1,3 +1,7 @@
 # Scoreboard
 | Task | Level | Try | Result | Min | What went wrong | Missed by Qwen4's own tests |
 |---|---|---|---|---|---|---|
+| 1.1 geo.py | hard | 1 | TIME (not a used try) | 26 | Stopped at 25 min with half the functions crashing (2D points sent to 3D helpers), no test file yet. 17 min of thinking before the first line of code | no tests written |
+| 1.1 geo.py | hard | 2 (first used try) | FAIL | 18 | 1183/1189 hidden checks. Closed tube along a 3D knot has one torn ring at the seam. (4 failed inset checks were my test: bevelled inset is a fair reading. UV map gives every face its own island: allowed by my brief, so rule added) | only tested flat closed loops |
+| 1.1 geo.py | hard | fix 1 | TIME | 60 | Knot tube fixed. Lost 50 min hand-writing a conformal UV solver that folds over itself, never tried Blender's own unwrap again. Second TIME, so split: 1.1a geometry, 1.1b UV unwrap | - |
+| 1.1a geometry (all but unwrap) | hard | fix 1 | PASS | (78 in total) | All geometry checks pass (about 1150: volumes, sizes, manifold, winding, self intersection, errors, determinism) | - |
