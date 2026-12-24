@@ -13,13 +13,20 @@ into small EMIT images and comparing them:
   object gives the same image as at rest — for every kind and both channels
   the mean difference stays below a tenth of the pattern's own standard
   deviation (the pattern does not swim);
-* edges vs flat: a bevel of any width and segment count is worn to bare
-  metal over a fifth to a half of its area, the flats stay under 5 percent;
+* edges vs flat: a bevel of any width and segment count (1, 3, 6) is worn
+  to bare metal over a fifth to a half of its area, the flats stay under
+  5 percent — texels classified by their baked rest position, so a
+  1-segment bevel cannot cheat by wearing the flats too;
+* wear locality: the same bevel keeps its wear drive (within 25 percent)
+  after a panel is inset into another face and after sharp-edged parts are
+  joined into the same mesh;
 * hazard stripes: diagonal (~45 degrees) on the side faces and straight;
 * metre scale: the same noise feature size on a 0.1 m and a 1 m part;
 * hazard stripes in both colours in comparable amounts;
 * glow: a camera-facing object keeps a recognisable colour with a lighter
-  centre and a deeper coloured rim, not one flat white area.
+  centre and a deeper coloured rim, not one flat white area; in a lit
+  scene it is clearly brighter than a white painted object and casts a
+  coloured pool on the floor next to it.
 """
 
 import math
@@ -118,22 +125,6 @@ def bake_input(mat, obj, socket, size=64):
             v = float(inp.default_value)
             em.inputs['Color'].default_value = (v, v, v, 1.0)
     return _bake(mat, obj, size, feed)
-
-
-def bake_attribute(obj, attr, size=64):
-    """Bake a float mesh attribute (0..1 range assumed) as grayscale."""
-    tmp = bpy.data.materials.new(f"attr_mat_{attr}")
-    tmp.use_nodes = True
-    nt = tmp.node_tree
-
-    def feed(nt, em, img):
-        a = nt.nodes.new('ShaderNodeAttribute')
-        a.attribute_name = attr
-        nt.links.new(a.outputs['Fac'], em.inputs['Color'])
-    try:
-        return _bake(tmp, obj, size, feed)
-    finally:
-        bpy.data.materials.remove(tmp)
 
 
 def _channel(px, i):
@@ -333,7 +324,34 @@ for kind, params in glue_specs:
 
 # 5. edges vs flat: a convex bevel is clearly worn to bare metal — roughly
 # a fifth to a half of the bevel area — for every bevel width and segment
-# count, while the flats stay painted (chips and scratches below 5 percent)
+# count, while the flats stay painted (chips and scratches below 5 percent).
+# Texels are classified by their baked rest position, not by the wear
+# attribute: with a 1-segment bevel the attribute cannot tell the flats from
+# the bevel (its corners sit on the bevel), but the position can.
+def bake_rest(obj, size=96):
+    """Bake ``mats_rest`` as RGB = coord * 0.5 + 0.5; returns the list of
+    (x, y, z) rest positions per texel."""
+    tmp = bpy.data.materials.new(f'rest_mat_{size}')
+    tmp.use_nodes = True
+    nt = tmp.node_tree
+
+    def feed(nt, em, img):
+        a = nt.nodes.new('ShaderNodeAttribute')
+        a.attribute_name = 'mats_rest'
+        vm = nt.nodes.new('ShaderNodeVectorMath')
+        vm.operation = 'MULTIPLY_ADD'
+        nt.links.new(a.outputs['Vector'], vm.inputs[0])
+        vm.inputs[1].default_value = (0.5, 0.5, 0.5)
+        vm.inputs[2].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(vm.outputs['Vector'], em.inputs['Color'])
+    try:
+        px = _bake(tmp, obj, size, feed)
+    finally:
+        bpy.data.materials.remove(tmp)
+    return [tuple(px[4 * i + k] * 2.0 - 1.0 for k in range(3))
+            for i in range(size * size)]
+
+
 def wear_coverage(radius, segments):
     """(bevel metal fraction, bevel texel share, flat metal fraction) of a
     0.3 m rounded box with a ``radius`` bevel of ``segments`` steps."""
@@ -343,18 +361,23 @@ def wear_coverage(radius, segments):
     wmat = mats.make('painted_metal', color=ORANGE, seed=6,
                      name=f'wear_m_{radius}_{segments}')
     metal = bake_input(wmat, obj, 'Metallic', size=96)
-    edge_attr = bake_attribute(obj, 'mats_edge', size=96)
+    rest = bake_rest(obj, 96)
+    half = 0.15
+    cx = half - radius
     n = 96 * 96
     bevel_metal = flat_metal = n_bevel = n_flat = 0
     for i in range(n):
+        x, y, z = rest[i]
+        ax = sorted((abs(x), abs(y), abs(z)), reverse=True)
+        if ax[0] > half + 0.001:      # background / bake margin texel
+            continue
         m = _channel(metal, i)
-        e = _channel(edge_attr, i)
-        if e > 0.53:          # bevel strip (attribute sits in a wide gap
-            n_bevel += 1      # between flat and strip values here)
+        if ax[1] >= cx + 0.0005:      # second coord inside the bevel band
+            n_bevel += 1
             if m > 0.5:
                 bevel_metal += 1
-        elif e < 0.47:
-            n_flat += 1
+        elif ax[0] >= half - 0.0005 and ax[1] <= cx - 0.0005:
+            n_flat += 1               # on a flat plane, off its border
             if m > 0.5:
                 flat_metal += 1
     drop(obj)
@@ -575,6 +598,183 @@ check(stats(lums)[1] > 0.03,
 drop(sph)
 bpy.data.objects.remove(cam, do_unlink=True)
 bpy.data.cameras.remove(cam_data)
+
+# 11. wear locality: the wear of a bevel must come from its own neighbourhood
+# only.  The same bevel of a 0.3 m box must keep the same wear drive after a
+# panel is inset into another face and after sharp-edged parts (a cube and a
+# cylinder) are joined into the same mesh: the area-weighted mean corner wear
+# attribute over the box's bevel faces stays within 25 percent.
+def bevel_wear_metric(obj):
+    """Area-weighted mean of the corner wear attribute over the bevel faces
+    of a 0.3 m box at the origin: faces whose normal is not axis aligned and
+    whose centre lies within the box extent (joined parts sit further out)."""
+    mesh = obj.data
+    attr = mesh.attributes['mats_edge']
+    corner = attr.domain == 'CORNER'
+    total = worn = 0.0
+    for poly in mesh.polygons:
+        c = poly.center
+        if max(abs(x) for x in c) > 0.151:
+            continue
+        if max(abs(x) for x in poly.normal) > 0.999:
+            continue
+        if corner:
+            vals = [attr.data[li].value for li in poly.loop_indices]
+        else:
+            vals = [attr.data[mesh.loops[li].vertex_index].value
+                    for li in poly.loop_indices]
+        a = poly.area
+        total += a
+        worn += a * (sum(vals) / len(vals))
+    return worn / total if total > 0.0 else 0.0
+
+
+box = geo.rounded_box('loc_alone', (0.3, 0.3, 0.3), 0.03, segments=4)
+mats.prepare(box)
+m_alone = bevel_wear_metric(box)
+check(m_alone > 0.5, f"bevel wear drive too low on the plain box: {m_alone:.3f}")
+
+panel_box = geo.rounded_box('loc_panel', (0.3, 0.3, 0.3), 0.03, segments=4)
+geo.inset_panel(panel_box, (0, -1, 0), 0.05, 0.02)
+mats.prepare(panel_box)
+m_panel = bevel_wear_metric(panel_box)
+check(abs(m_panel - m_alone) <= 0.25 * m_alone,
+      f"inset panel changed the bevel wear: {m_panel:.3f} vs {m_alone:.3f}")
+
+sharp = geo.rounded_box('loc_sharp', (0.2, 0.2, 0.2), 0.0, segments=1)
+tube = geo.cylinder('loc_cyl', 0.1, 0.3, segments=24, bevel=0.0,
+                    bevel_segments=1)
+sharp.location = (0.6, 0.0, 0.0)
+tube.location = (-0.6, 0.0, 0.0)
+join_box = geo.rounded_box('loc_join', (0.3, 0.3, 0.3), 0.03, segments=4)
+joined = geo.join('loc_joined', [join_box, sharp, tube])
+mats.prepare(joined)
+m_join = bevel_wear_metric(joined)
+check(abs(m_join - m_alone) <= 0.25 * m_alone,
+      f"joining sharp parts changed the bevel wear: {m_join:.3f} vs "
+      f"{m_alone:.3f}")
+drop(joined)
+drop(panel_box)
+drop(box)
+
+# 12. glow is a lamp, not plastic: in one lit scene it must be clearly
+# brighter than a white painted object, keep a recognisable colour, and light
+# the floor next to it.  Standard view transform so the linear numbers are
+# comparable without tone-curve compression.
+for ob in list(_SCENE.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+_SCENE.view_settings.view_transform = 'Standard'
+world = _SCENE.world or bpy.data.worlds.new('glow_world2')
+_SCENE.world = world
+world.use_nodes = True
+world.node_tree.nodes['Background'].inputs['Color'].default_value = (0, 0, 0, 1)
+world.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0
+
+floor_mesh = bpy.data.meshes.new('g2_floor')
+floor_mesh.from_pydata([(-8, -8, 0), (8, -8, 0), (8, 8, 0), (-8, 8, 0)],
+                       [], [(0, 1, 2, 3)])
+floor_mesh.update()
+floor = bpy.data.objects.new('g2_floor', floor_mesh)
+_SCENE.collection.objects.link(floor)
+fmat = bpy.data.materials.new('g2_floor_mat')
+fmat.use_nodes = True
+fb = fmat.node_tree.nodes['Principled BSDF']
+fb.inputs['Base Color'].default_value = (0.35, 0.35, 0.35, 1.0)
+fb.inputs['Roughness'].default_value = 0.8
+floor.data.materials.append(fmat)
+
+lamp = geo.capsule('g2_lamp', 0.35, 0.7, segments=32, rings=16)
+lamp.location = (0.0, 0.0, 0.42)
+lmat = mats.make('glow', color=(0.1, 0.8, 1.0), strength=4.0, seed=31,
+                 name='g2_glow')
+lamp.data.materials.append(lmat)
+mats.prepare(lamp)
+
+white = geo.rounded_box('g2_white', (0.5, 0.5, 0.5), 0.03, segments=3)
+white.location = (1.9, 0.0, 0.25)
+wmat = mats.make('painted_metal', color=(0.85, 0.85, 0.85), seed=33,
+                 name='g2_white_m')
+white.data.materials.append(wmat)
+mats.prepare(white)
+
+ld = bpy.data.lights.new('g2_key', 'AREA')
+ld.energy = 25.0
+ld.size = 1.5
+key = bpy.data.objects.new('g2_key', ld)
+_SCENE.collection.objects.link(key)
+key.location = (1.9, -0.6, 5.0)
+d = Vector((1.9, 0.0, 0.4)) - key.location
+key.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+
+cd2 = bpy.data.cameras.new('g2_cam')
+cd2.lens = 35.0
+cam2 = bpy.data.objects.new('g2_cam', cd2)
+_SCENE.collection.objects.link(cam2)
+cam2.location = (0.2, -4.4, 2.4)
+d = Vector((0.2, 0.0, 0.3)) - cam2.location
+cam2.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
+_SCENE.camera = cam2
+
+saved_samples = _SCENE.cycles.samples
+saved_den = _SCENE.cycles.use_denoising
+_SCENE.cycles.samples = 32
+_SCENE.cycles.use_denoising = False
+_SCENE.render.resolution_x = 320
+_SCENE.render.resolution_y = 200
+from bpy_extras.object_utils import world_to_camera_view
+
+
+def render_px(path):
+    _SCENE.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    img = bpy.data.images.load(path)
+    px = list(img.pixels[:])
+    bpy.data.images.remove(img)
+    os.remove(path)
+    return px
+
+
+def lum_at(px, world_pt):
+    ndc = world_to_camera_view(_SCENE, cam2, Vector(world_pt))
+    col = min(max(int(ndc.x * 320), 0), 319)
+    row = min(max(int(ndc.y * 200), 0), 199)
+    i = (row * 320 + col) * 4
+    return (px[i] + px[i + 1] + px[i + 2]) / 3.0, px[i], px[i + 2]
+
+
+os.makedirs(os.path.join(ROOT, 'tmp'), exist_ok=True)
+# first render, key light on: glow vs the white object in the same light
+g2px = render_px(os.path.join(ROOT, 'tmp', 'glow_bright.png'))
+glow_lum, glow_r, glow_b = lum_at(g2px, (0.0, 0.0, 0.5))
+box_lum, _, _ = lum_at(g2px, (1.9, 0.0, 0.5))
+check(glow_lum > 1.4 * box_lum,
+      f"glow is not clearly brighter than the white object: "
+      f"{glow_lum:.3f} vs {box_lum:.3f}")
+check(glow_b > 1.4 * glow_r,
+      f"glow colour not recognisable: r={glow_r:.3f} b={glow_b:.3f}")
+# second render, key light off: only the glow lights the scene, so the pool
+# it casts next to it stands on its own
+key.hide_render = True
+g3px = render_px(os.path.join(ROOT, 'tmp', 'glow_pool.png'))
+key.hide_render = False
+near_lum, near_r, near_b = lum_at(g3px, (0.6, 0.0, 0.0))
+far_lum, _, _ = lum_at(g3px, (-1.6, 0.0, 0.0))
+check(near_lum > 1.5 * far_lum and near_lum > 0.03,
+      f"glow does not light the floor next to it: "
+      f"{near_lum:.3f} vs {far_lum:.3f}")
+check(near_b > 1.15 * near_r,
+      f"floor next to the glow is not tinted by its colour: "
+      f"r={near_r:.3f} b={near_b:.3f}")
+_SCENE.cycles.samples = saved_samples
+_SCENE.cycles.use_denoising = saved_den
+drop(lamp)
+drop(white)
+drop(floor)
+bpy.data.objects.remove(cam2, do_unlink=True)
+bpy.data.cameras.remove(cd2)
+bpy.data.objects.remove(key, do_unlink=True)
+bpy.data.lights.remove(ld)
+_SCENE.view_settings.view_transform = 'AgX'
 
 print("checks done,", len(FAILURES), "failures")
 sys.exit(1 if FAILURES else 0)

@@ -20,10 +20,13 @@ It stores four attributes on the mesh:
 ``mats_curv``  FLOAT, per-vertex mean signed dihedral angle in radians
                (positive on convex edges, negative in crevices, ~0 on flat
                areas): drives dirt in crevices,
-``mats_edge``  FLOAT, per-vertex mean dihedral angle divided by the largest
-               convex edge angle of the mesh: ~1 across a bevel strip, well
-               below 1 on flat areas and on smoothly curved sides, whatever
-               the bevel width or segment count.  Drives paint wear.
+``mats_edge``  FLOAT, per-corner (per loop) paint-wear drive: a corner of a
+               face that is small next to a much bigger neighbour across a
+               gently convex edge (a bevel strip, a corner, a worn edge)
+               gets ~1, the big flat faces sharing those corners get 0.
+               Only the two faces meeting at the corner are used, so the
+               value never depends on other parts of the mesh, whatever the
+               bevel width or segment count.  Drives paint wear.
 
 Only ``bpy`` is used; no selection, mode or active object dependencies.
 """
@@ -210,9 +213,8 @@ def _wear_layers(nt, V, curv, edge, w):
     worn to bare metal in irregular patches, a few larger chips and fine
     scratches on the flats, dirt in crevices.
 
-    ``edge`` is the per-vertex mean dihedral divided by the mesh's largest
-    convex edge angle (see ``prepare``): it is ~1 over a bevel strip and well
-    below 1 on flats and smoothly curved sides for any bevel width or
+    ``edge`` is the per-corner wear drive from ``prepare``: ~1 over a bevel
+    strip, corner or worn edge and 0 on the flats for any bevel width or
     segment count, so one threshold pair works for every bevel."""
     ew = _maprange(nt, edge, 0.50, 0.56, 0.0, 1.0)
     brk = _maprange(nt, _noise(nt, V, 34.0, w + 3.1, detail=3.0),
@@ -374,9 +376,9 @@ def _build_visor(nt, w, color):
 def _build_glow(nt, w, color, strength):
     V = _coords(nt)
     bsdf = _bsdf(nt)
-    _link(nt, tuple(c * 0.12 for c in color), bsdf.inputs['Base Color'])
+    _link(nt, tuple(c * 0.10 for c in color), bsdf.inputs['Base Color'])
     bsdf.inputs['Metallic'].default_value = 0.0
-    bsdf.inputs['Roughness'].default_value = 0.32
+    bsdf.inputs['Roughness'].default_value = 0.30
     bsdf.inputs['IOR'].default_value = 1.45
     fresnel = _n(nt, 'ShaderNodeFresnel')
     fresnel.inputs['IOR'].default_value = 1.45
@@ -387,16 +389,18 @@ def _build_glow(nt, w, color, strength):
     # deeper (more saturated, darker) towards the rim, full colour in the
     # centre; the centre is brighter through the strength, which keeps the
     # hue recognisable instead of blowing out to flat white
-    deep = tuple(c * 0.45 for c in color)
+    deep = tuple(c * 0.30 for c in color)
     _link(nt, _mix(nt, 'RGBA', g, color, deep), bsdf.inputs['Emission Color'])
-    # radiance kept modest relative to the requested strength (a full
-    # strength x colour would clip every channel and read as white) with a
-    # gentle surface-locked variation so the surface is not one flat area
+    # a lamp, not paint: the centre radiates about ``strength`` x colour,
+    # clearly brighter than anything the lights reflect off a surface, and
+    # spills light onto its surroundings; the rim drops to roughly a third
+    # in the deeper colour.  A gentle surface-locked variation keeps the
+    # surface from reading as one flat area.
     flick = _maprange(nt, _noise(nt, V, 9.0, w + 61.3, detail=3.0),
-                      0.30, 0.70, 0.85, 1.15)
-    k = _math(nt, 'ADD', 1.25, _math(nt, 'MULTIPLY', g, -0.90))
+                      0.30, 0.70, 0.88, 1.12)
+    k = _math(nt, 'ADD', 0.22, _math(nt, 'MULTIPLY', g, -0.14))
     _link(nt, _math(nt, 'MULTIPLY', _math(nt, 'MULTIPLY', k, flick),
-                    strength * 0.16),
+                    strength),
           bsdf.inputs['Emission Strength'])
 
 
@@ -508,6 +512,88 @@ def _float_attr(mesh, name):
     return a
 
 
+# wear drive constants (see _corner_wear)
+_EDGE_MIN_TURN = math.radians(5.0)     # ignore near-coplanar neighbours
+_EDGE_SMALL_T = 0.25                   # face <= 1/5 of the pair -> wear
+_EDGE_BAND_T = 0.56                    # similar-size neighbour window ends
+_EDGE_BAND_TURN = (math.radians(15.0), math.radians(45.0))
+
+
+def _corner_wear(mesh):
+    """Per-corner paint-wear drive, one float per mesh loop (constant over
+    the corners of each face).
+
+    ``t = A_f / (A_f + A_g)`` is the share of face f in the pair (f, g) that
+    meets across an edge at one of f's corners, with that edge's convex turn
+    angle.  A face wears when one of its corners has an edge where either
+
+    * ``t <= 0.25``: f is at most a fifth of the pair — f is a small face
+      (bevel strip, corner sphere, panel border) next to the big faces it
+      borders.  The big flat faces sharing those corners have t near 1 and
+      stay painted, whatever the bevel width or segment count;
+    * ``t <= 0.56`` with a gentle turn (15..45 degrees): f is part of a
+      curved band whose neighbour is similar in size.  Sharp 90-degree
+      edges (a plain cube) and near-coplanar ones (cylinder sides, smooth
+      spheres) fall outside the turn window.
+
+    Only the two faces meeting at each edge are read, so the value is
+    identical whether the bevel sits alone, next to an inset panel, or
+    joined with a hundred other parts."""
+    edge_faces = {}
+    for poly in mesh.polygons:
+        for li in poly.loop_indices:
+            ei = mesh.loops[li].edge_index
+            lst = edge_faces.get(ei)
+            if lst is None:
+                edge_faces[ei] = [poly.index]
+            else:
+                lst.append(poly.index)
+    turn = {}
+    for ei, polys in edge_faces.items():
+        if len(polys) != 2:
+            continue
+        f1 = mesh.polygons[polys[0]]
+        f2 = mesh.polygons[polys[1]]
+        n1, n2 = f1.normal, f2.normal
+        e = mesh.edges[ei]
+        v0, v1 = e.vertices
+        p1 = next((v for v in f1.vertices if v != v0 and v != v1), None)
+        p2 = next((v for v in f2.vertices if v != v0 and v != v1), None)
+        if p1 is None or p2 is None:
+            continue
+        s = (n2 - n1).dot(mesh.vertices[p2].co - mesh.vertices[p1].co)
+        ang = n1.angle(n2)
+        if s >= 0.0 and ang >= _EDGE_MIN_TURN:
+            turn[ei] = ang
+    lo, hi = _EDGE_BAND_TURN
+    out = [0.0] * len(mesh.loops)
+    for poly in mesh.polygons:
+        af = poly.area
+        if af <= 0.0:
+            continue
+        lis = poly.loop_indices
+        wear = False
+        for j in range(len(lis)):
+            for li in (lis[j], lis[j - 1]):
+                ei = mesh.loops[li].edge_index
+                ang = turn.get(ei)
+                if ang is None:
+                    continue
+                polys = edge_faces[ei]
+                gi = polys[1] if polys[0] == poly.index else polys[0]
+                ag = mesh.polygons[gi].area
+                t = af / (af + ag)
+                if t <= _EDGE_SMALL_T or (t <= _EDGE_BAND_T and lo <= ang <= hi):
+                    wear = True
+                    break
+            if wear:
+                break
+        if wear:
+            for li in lis:
+                out[li] = 1.0
+    return out
+
+
 def prepare(obj):
     """Store what the materials need on a finished mesh in its rest pose.
     Call once per object; overwrites previous ``mats_*`` attributes."""
@@ -525,10 +611,7 @@ def prepare(obj):
     ok = _float_attr(mesh, _ATTR_OK)
     for i in range(len(mesh.vertices)):
         ok.data[i].value = 1.0
-    # mean signed dihedral angle per vertex (radians), and per-vertex edge
-    # wear drive: the mean divided by the largest convex edge angle of the
-    # mesh, so a bevel strip reads ~1 and flats/smooth sides read low for
-    # any bevel width or segment count
+    # mean signed dihedral angle per vertex (radians): dirt in crevices
     bm = None
     try:
         bm = bmesh.new()
@@ -536,7 +619,6 @@ def prepare(obj):
         bm.verts.ensure_lookup_table()
         acc = [0.0] * len(bm.verts)
         cnt = [0] * len(bm.verts)
-        vmax = 0.0
         for e in bm.edges:
             lf = e.link_faces
             if len(lf) != 2:
@@ -554,8 +636,6 @@ def prepare(obj):
             else:
                 ang = e.calc_face_angle()
                 sg = ang if s > 0.0 else -ang
-            if sg > vmax:
-                vmax = sg
             i0, i1 = e.verts[0].index, e.verts[1].index
             acc[i0] += sg
             cnt[i0] += 1
@@ -564,10 +644,16 @@ def prepare(obj):
         curv = _float_attr(mesh, _ATTR_CURV)
         for i in range(len(bm.verts)):
             curv.data[i].value = acc[i] / cnt[i] if cnt[i] else 0.0
-        edge = _float_attr(mesh, _ATTR_EDGE)
-        for i in range(len(bm.verts)):
-            mean = acc[i] / cnt[i] if cnt[i] else 0.0
-            edge.data[i].value = mean / vmax if vmax > 0.0 else 0.0
     finally:
         if bm is not None:
             bm.free()
+    # per-corner paint-wear drive (see _corner_wear)
+    a = mesh.attributes.get(_ATTR_EDGE)
+    if a is None:
+        a = mesh.attributes.new(_ATTR_EDGE, 'FLOAT', 'CORNER')
+    elif a.data_type != 'FLOAT' or a.domain != 'CORNER':
+        mesh.attributes.remove(a)
+        a = mesh.attributes.new(_ATTR_EDGE, 'FLOAT', 'CORNER')
+    vals = _corner_wear(mesh)
+    for i, v in enumerate(vals):
+        a.data[i].value = v

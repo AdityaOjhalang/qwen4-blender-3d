@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 3 of 14 tasks of challenge 1 are accepted (Dec 24, 2026).
+Status: **in progress**. 4 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only one of three tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only one of four accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 It is too early to say anything about how good its models look: no robot or island exists yet.
@@ -44,12 +44,14 @@ Rules that changed on the way:
 | 1.1a Modelling library, geometry | Pass after 1 fix | 2, plus 2 `TIME` stops shared with 1.1b | 104 | all pass |
 | 1.1b UV unwrapping | Pass after 1 fix | 2 | 68 | 1297 of 1297, with 1.1a |
 | 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
-| 1.3 Robot materials | fix 1 failed, fix 2 running | 2 | 69 | 93 of 97 |
-| 1.2b, 1.4 to 1.11 | not started | | | |
+| 1.3a Six robot materials | Pass after 2 fixes | 3 | 94 | 97 of 97 |
+| 1.3b Glowing lamp material | **Failed** after 2 fixes, too dim at the asked strength | 3 | with 1.3a | judged by render |
+| 1.4 Robot model | running | | | |
+| 1.2b, 1.5 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 1 | 2 | 0 |
+| 1 | 3 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -59,7 +61,11 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 
 ![First try at the robot materials](docs/02-materials-try1.png)
 
-*Materials, try 1 (failed): paint, bare metal, dark metal, rubber, visor, glow and hazard stripes, all made from shader nodes. The metals and the visor look right. The paint wear looks like white specks, the glow is flat, and the stripes should be diagonal. The scene and lighting were made by the judge.*
+*Materials, try 1: paint, bare metal, dark metal, rubber, visor, glow and hazard stripes, all made from shader nodes. The metals and the visor look right. The paint wear looks like white specks, the glow is flat, and the stripes should be diagonal. The scene and lighting were made by the judge.*
+
+![Final robot materials](docs/04-materials-fix2.png)
+
+*Materials after 2 fixes: worn paint edges and diagonal stripes. The turquoise box should look like a lamp, and does not.*
 
 ## What it did well
 
@@ -76,7 +82,9 @@ sa = (dy * ex - dx * ey) / denom
 
 ## Mistakes
 
-**Its own tests cover the easy cases (seen twice).** Twice it reported "all tests passed" while a real bug was left. It tested closed pipes only on flat loops, and a pipe closed along a 3D knot was torn at the joint. It then tested straight pipes, spirals and some double bends, and a pipe with a single bend had up to 23 percent of its UV area used twice.
+**Its own tests cover the easy cases (seen three times).** Three times it reported "all tests passed" while a real bug was left. It tested closed pipes only on flat loops, and a pipe closed along a 3D knot was torn at the joint. It then tested straight pipes, spirals and some double bends, and a pipe with a single bend had up to 23 percent of its UV area used twice. Its test for patterns sliding on a bent part allowed a difference larger than the bug.
+
+**It looks at the whole instead of the local case (seen once).** Paint wear was scaled by the sharpest edge anywhere in the mesh, so adding one panel to a box took the bare metal on its edges from 28 to 1 percent.
 
 **It holds on to a failing idea (seen once).** In one session it spent most of 60 minutes on a hand-written conformal solver whose result kept folding over itself. The clock stopped it.
 
