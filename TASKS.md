@@ -15,7 +15,7 @@ Workflow: write brief -> delegate_task -> run hidden test -> commit -> tick here
 - [x] 1.5 rig.py skeleton + weights (hard)
 - [x] 1.6 anim.py idle, walk, wave, no foot slide (very hard)
 - [x] 1.7 island.py terrain, rocks, water (hard)
-- [ ] 1.8a plants.py trees, bushes, grass, flowers, placement (hard)
+- [x] 1.8a plants.py trees, bushes, grass, flowers, placement (hard)
 - [ ] 1.8b house.py little house (hard)
 - [ ] 1.9 scene.py light, camera, hero renders (hard)
 - [ ] 1.9b bake.py bake node materials to glTF textures (hard)

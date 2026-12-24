@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 import bpy
+import numpy as np
 
 from studio import island, nature_mats, plants
 from studio.plants import _Site, _plan_all
@@ -209,6 +210,74 @@ def comp_diameter(comp):
             if d > best:
                 best = d
     return best
+
+
+def grid3d(pairs, cell=0.35):
+    """Grid over (vertex index, coordinate) pairs."""
+    g = {}
+    for i, (vx, vy, vz) in pairs:
+        g.setdefault((int(math.floor(vx / cell)), int(math.floor(vy / cell)),
+                      int(math.floor(vz / cell))), []).append(i)
+    return g
+
+
+def near3d(g, p, r, cell=0.35):
+    out = []
+    i0 = int(math.floor((p[0] - r) / cell))
+    i1 = int(math.floor((p[0] + r) / cell))
+    j0 = int(math.floor((p[1] - r) / cell))
+    j1 = int(math.floor((p[1] + r) / cell))
+    k0 = int(math.floor((p[2] - r) / cell))
+    k1 = int(math.floor((p[2] + r) / cell))
+    for i in range(i0, i1 + 1):
+        for j in range(j0, j1 + 1):
+            for k in range(k0, k1 + 1):
+                out.extend(g.get((i, j, k), ()))
+    return out
+
+
+def crown_coverage(leafcomps, ang):
+    """Fraction of the crown's inner projected area covered by leaves,
+    seen from the horizontal direction ``ang``: leaf quads become four
+    stamped segments in the (horizontal, height) plane; a sample point
+    inside the shrunk bounding box counts as covered when it comes within
+    6 cm of one of them."""
+    ux, uy = -math.sin(ang), math.cos(ang)
+    segs = []
+    for c in leafcomps:
+        P = [(p[0] * ux + p[1] * uy, p[2]) for p in c['pts']]
+        for e in ((0, 1), (1, 3), (3, 2), (2, 0)):
+            segs.append((P[e[0]], P[e[1]]))
+    us = [q[0] for s in segs for q in s]
+    vs = [q[1] for s in segs for q in s]
+    u0, u1, v0, v1 = min(us), max(us), min(vs), max(vs)
+    du, dv = 0.15 * (u1 - u0), 0.15 * (v1 - v0)
+    u0, u1, v0, v1 = u0 + du, u1 - du, v0 + dv, v1 - dv
+    if u1 <= u0 or v1 <= v0:
+        return 1.0
+    cell = 0.10
+    A = np.array([s[0] for s in segs], dtype=float)
+    AB = np.array([np.subtract(s[1], s[0]) for s in segs], dtype=float)
+    AB2 = np.maximum((AB * AB).sum(1), 1e-12)
+    covered = 0
+    total = 0
+    i = 0
+    while u0 + i * cell <= u1:
+        j = 0
+        while v0 + j * cell <= v1:
+            cu, cv = u0 + (i + 0.5) * cell, v0 + (j + 0.5) * cell
+            d = A - np.array([cu, cv])
+            tt = np.clip((d * AB).sum(1) / AB2, 0.0, 1.0)
+            proj = A + tt[:, None] * AB
+            dist = np.sqrt(((proj - np.array([cu, cv])) ** 2).sum(1))
+            if dist.min() < 0.06:
+                covered += 1
+            total += 1
+            j += 1
+        i += 1
+    if total == 0:
+        return 1.0
+    return covered / total
 
 
 def check_mesh_clean(obj, comps, label):
@@ -462,6 +531,72 @@ def test_seed(seed):
             check(len(needles) >= 150,
                   f"{label}: conifer {k} has {len(needles)} needle faces "
                   "(needs >= 150)")
+        # ---- tree shape faults: vertical gaps, trunk tip, loose leaves
+        # (only components inside this tree's own crown extent: a
+        # neighbouring crown can reach closer to this trunk axis than
+        # the far side of its own)
+        fcomps = [c for c in mine
+                  if math.hypot(c['cx'] - x, c['cy'] - y) <= 0.95 * t['ext']]
+        leafcomps = [c for c in fcomps if not c['closed'] and c['nv'] <= 4]
+        barkcomps = [c for c in fcomps
+                     if c['closed'] and pl['trees'].data.polygons[
+                         c['faces'][0]].material_index == 0]
+        check(bool(leafcomps) and bool(barkcomps),
+              f"{label}: tree {k} has no leaves or no trunk on the mesh")
+        # visible leaf surface (open leaf faces and the closed whorl
+        # bands or core): its z intervals must not leave a vertical gap
+        vis = [c for c in fcomps
+               if pl['trees'].data.polygons[
+                   c['faces'][0]].material_index in (1, 2, 3)]
+        ivs = sorted((min(p[2] for p in c['pts']),
+                      max(p[2] for p in c['pts'])) for c in vis)
+        merged = []
+        for (a, b) in ivs:
+            if merged and a - merged[-1][1] <= 0.30:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        check(len(merged) == 1,
+              f"{label}: tree {k} has {len(merged) - 1} vertical gap(s) "
+              f"over 0.30 m inside the leaves "
+              f"(gaps {['%.2f' % (merged[i + 1][0] - merged[i][1]) for i in range(len(merged) - 1)]}, "
+              f"ivs {[(round(a, 2), round(b, 2)) for (a, b) in merged]})")
+        if barkcomps:
+            trunk = min(barkcomps, key=lambda c: c['minz'])
+            top = max(trunk['pts'], key=lambda p: p[2])
+            if t['species'] == 'con':
+                # the trunk tip must end inside the topmost needle tuft
+                near = any(math.dist(p, top) <= 0.30 for c in leafcomps
+                           for p in c['pts'])
+                check(near,
+                      f"{label}: conifer {k} trunk tip at z {top[2]:.2f} "
+                      "ends outside every leaf")
+            else:
+                lz = [p[2] for c in leafcomps for p in c['pts']]
+                check(min(lz) + 0.05 <= top[2] <= max(lz) - 0.05
+                      and math.hypot(top[0] - x, top[1] - y) <= 0.45,
+                      f"{label}: broad tree {k} trunk tip at z {top[2]:.2f} "
+                      "is not inside the crown")
+        # no loose leaves: every leaf face touches another leaf, a twig,
+        # a branch or the inner core within 0.35 m
+        g3 = grid3d([(i, tverts[i]) for c in fcomps for i in c['verts']])
+        loose = 0
+        for c in leafcomps:
+            own = set(c['verts'])
+            idxs = near3d(g3, c['pts'][0], 0.35)
+            if not any(i not in own for i in idxs):
+                loose += 1
+        check(loose == 0,
+              f"{label}: tree {k} has {loose} loose leaf face(s) hanging "
+              "in the air")
+        # crown coverage from four sides, on broad-leaved trees
+        if t['species'] == 'broad':
+            worst = min(crown_coverage(leafcomps, a * math.pi / 2)
+                        for a in range(4))
+            check(worst >= 0.85,
+                  f"{label}: broad tree {k} crown covers only "
+                  f"{worst:.2f} of its inner area from the worst side "
+                  "(needs >= 0.85)")
     # every tree a different individual (planned heights, 0.18 m apart by
     # construction; the mesh heights above carry small geometric noise)
     hs = sorted(t['H'] for t in trees)

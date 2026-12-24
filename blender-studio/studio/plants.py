@@ -680,12 +680,32 @@ def _add_leaf(mesh, base, axis, size, wfac, tone0, tone1, mat):
     mesh.add(pts, flist, mat, [tone0, tm, tm, tone1])
 
 
-def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac):
+def _add_spike(mesh, base, axis, size, halfw, tone0, tone1, mat):
+    """One thin needle: a single triangle from the root to a narrow tip,
+    so a conifer can carry many of them inside its triangle budget."""
+    ax = _unit(axis)
+    ref = (0.0, 0.0, 1.0) if abs(ax[2]) < 0.92 else (1.0, 0.0, 0.0)
+    w = _unit(_cross3(ref, ax))
+    tip = (base[0] + ax[0] * size, base[1] + ax[1] * size,
+           base[2] + ax[2] * size)
+    mesh.add([(base[0], base[1], base[2]),
+              (tip[0] + w[0] * halfw, tip[1] + w[1] * halfw,
+               tip[2] + w[2] * halfw),
+              (tip[0] - w[0] * halfw, tip[1] - w[1] * halfw,
+               tip[2] - w[2] * halfw)],
+             [(0, 1, 2)], mat, [tone0, tone1, tone1])
+
+
+def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac,
+              varied=False):
     """Hundreds of leaf faces on a lumpy ellipsoid shell around ``c``, in
     three layers (outer, mid, inner) so no flat face of the inside shows
-    from outside.  Every leaf points outward and a little down; the shell
-    radius is noise-perturbed for a leafy outline and a few gaps are left
-    where a second noise field peaks.  Returns (verts, faces, tones)."""
+    from outside.  With ``varied`` the leaves point in mixed directions
+    (outward, sideways, up and down) and no sky gaps are cut, which keeps
+    a tree crown closed; otherwise every leaf points outward and a little
+    down and a few gaps are left where a second noise field peaks.  The
+    shell radius is noise-perturbed for a leafy outline.  Returns
+    (verts, faces, tones)."""
     verts = []
     faces = []
     tones = []
@@ -696,10 +716,11 @@ def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac):
         lumps.append((v, rng.uniform(1.6, 3.4), rng.uniform(0.05, 0.09),
                       rng.uniform(0.0, 2.0 * math.pi)))
     gaps = []
-    for _ in range(2):
-        gaps.append((_unit((rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0),
-                            rng.gauss(0.0, 1.0))),
-                     rng.uniform(2.0, 3.0), rng.uniform(0.0, 2.0 * math.pi)))
+    if not varied:
+        for _ in range(2):
+            gaps.append((_unit((rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0),
+                                rng.gauss(0.0, 1.0))),
+                         rng.uniform(2.0, 3.0), rng.uniform(0.0, 2.0 * math.pi)))
     n_out = int(n_leaf * 0.55)
     n_mid = int(n_leaf * 0.30)
     shells = ((1.00, n_out, 1.0),
@@ -707,7 +728,8 @@ def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac):
               (0.62, n_leaf - n_out - n_mid, 0.60))
     for (sf, cnt, dim) in shells:
         for _ in range(cnt):
-            z = rng.uniform(-0.90, 1.0)
+            z = rng.uniform(-0.90, 0.88) if varied else \
+                rng.uniform(-0.90, 1.0)
             lam = rng.uniform(0.0, 2.0 * math.pi)
             rh = math.sqrt(max(0.0, 1.0 - z * z))
             dx, dy, dz = rh * math.cos(lam), rh * math.sin(lam), z
@@ -720,13 +742,21 @@ def _add_crown(rng, c, R, zs, axis_xy, n_leaf, size_lo, size_hi, wfac):
             for (v, fr, ph) in gaps:
                 gv += math.sin(fr * (dx * v[0] + dy * v[1] + dz * v[2])
                                + ph)
-            if gv > 1.30 or rng.random() < 0.03:
+            if gv > 1.30 or rng.random() < (0.02 if varied else 0.03):
                 continue
             rad = R * lf * sf
             base = (c[0] + dx * rad, c[1] + dy * rad, c[2] + dz * rad * zs)
-            axd = _unit((dx + rng.uniform(-0.22, 0.22),
-                         dy + rng.uniform(-0.22, 0.22),
-                         -0.30 + rng.uniform(-0.25, 0.25)))
+            if varied:
+                tx, ty = -dy, dx
+                tq = rng.uniform(-0.75, 0.75)
+                axd = _unit((dx + tx * tq + rng.uniform(-0.30, 0.30),
+                             dy + ty * tq + rng.uniform(-0.30, 0.30),
+                             rng.uniform(-0.70, 0.10)
+                             + rng.uniform(-0.15, 0.15)))
+            else:
+                axd = _unit((dx + rng.uniform(-0.22, 0.22),
+                             dy + rng.uniform(-0.22, 0.22),
+                             -0.30 + rng.uniform(-0.25, 0.25)))
             size = rng.uniform(size_lo, size_hi)
             t = _tone_around(c, axis_xy, base)
             if sf < 0.9:
@@ -823,18 +853,20 @@ def _spine_factory(rec, Ht):
     return spine
 
 
-def _add_trunk(mesh, rng, site, rec, mat, n=7):
+def _add_trunk(mesh, rng, site, rec, mat, n=7, top_r=0.040):
     """Closed trunk: a bent spine, a root flare that widens at the bottom,
-    the bottom ring sunk per-vertex into the ground (no root hangs)."""
+    the bottom ring sunk per-vertex into the ground (no root hangs).  The
+    top ring tapers to ``top_r``, so a small top_r ends the trunk in a
+    thin point under the cap fan."""
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
     broad = rec['species'] == 'broad'
-    Ht = 0.68 * H if broad else 0.82 * H
+    Ht = 0.68 * H if broad else 0.94 * H
     sink = rec['sink']
     tr0, Rf = rec['tr'], rec['Rf']
     spine = _spine_factory(rec, Ht)
 
     def radius(zr):
-        taper = tr0 + (0.040 - tr0) * (zr / Ht) ** 1.1
+        taper = tr0 + (top_r - tr0) * (zr / Ht) ** 1.1
         return taper + (Rf - tr0) * math.exp(-zr / 0.16)
 
     verts = []
@@ -890,7 +922,6 @@ def _add_trunk(mesh, rng, site, rec, mat, n=7):
 
 def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
-    cr = rec['cr']
     Ht = 0.68 * H
     _add_trunk(mesh, rng, site, rec, m_bark)
     spine = _spine_factory(rec, Ht)
@@ -900,12 +931,18 @@ def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
         return (tr0 + (0.040 - tr0) * (zr / Ht) ** 1.1) \
             + (Rf - tr0) * math.exp(-zr / 0.16)
 
-    # branches, spread around the trunk with the golden angle; the crown
-    # grows over them and hides most of their length
+    # crown ellipsoid, sized so the shell top plus the leader leaves reach
+    # the planned height H and the shell stays under 4.5 m
+    S = min(0.315 * H - 0.13, 0.85)
+    R = 0.26 * H
+    top = spine(0.97)
+    c = (top[0], top[1], g + H - 0.24 - 0.80 * S)
+    # branches, spread around the trunk with the golden angle; they start
+    # inside the crown band so their tips and leaf clusters stay in leaves
     n_br = rec['n_br']
-    lim = 0.52 * cr + 0.08
+    tips = []
     for k in range(n_br):
-        tb = 0.45 + 0.50 * (k + rng.uniform(0.15, 0.85)) / n_br
+        tb = 0.70 + 0.27 * (k + rng.uniform(0.15, 0.85)) / n_br
         a = (rec['bend_a'] + math.pi * 0.5 + k * 2.399963
              + rng.uniform(-0.45, 0.45))
         dx, dy = math.cos(a), math.sin(a)
@@ -914,93 +951,163 @@ def _add_broad_tree(mesh, rng, site, rec, m_bark, m_leaf):
         p0 = (p0[0] - dx * r_at * 0.75, p0[1] - dy * r_at * 0.75, p0[2])
         L = H * rng.uniform(0.15, 0.24)
         lat0 = rec['bend_m'] * tb ** 1.7
-        L = min(L, max(0.30, (lim - lat0) / 0.95))
+        L = min(L, max(0.30, (0.55 * R - lat0) / 0.95))
         L = max(L, 0.30)
         p1 = (p0[0] + dx * 0.55 * L, p0[1] + dy * 0.55 * L,
               p0[2] + 0.30 * L)
         p2 = (p0[0] + dx * 0.95 * L, p0[1] + dy * 0.95 * L,
               p0[2] + 0.52 * L)
+        tips.append(p2)
         sc = min(1.2, max(0.7, H / 3.5))
         _add_tube_to(mesh, rng, [p0, p1, p2],
                      [0.050 * sc, 0.030 * sc, 0.013 * sc], 6, m_bark)
-    # the crown: one blended leaf mass on a lumpy shell, a dark core
-    # inside so no gap shows a flat face, and a leader over the spine top
-    R = 0.78 * cr
-    top = spine(0.97)
-    c = (top[0], top[1], g + 0.66 * H)
-    bv, bf, bt = _add_crown(rng, c, R, 1.05, (x, y),
-                            int(1250 * R * R), 0.16, 0.24, 0.30)
+    # the crown: a dense shell of leaves in varied directions over a dark
+    # inner core, so no pole or lump shows through and the outline stays
+    # leafy; a cluster of leaves gathers over every branch tip and leader
+    # leaves on the shell top reach the planned height
+    n_leaf = int(2600 * R * R)
+    bv, bf, bt = _add_crown(rng, c, R, S / R, (x, y), n_leaf,
+                            0.15, 0.24, 0.34, varied=True)
     mesh.add(bv, bf, m_leaf, bt)
-    cv, cf, ct = _add_blob(rng, c, 0.18 * R, (x, y), nlon=8, nlat=4,
-                           noise=0.22)
-    mesh.add(cv, cf, m_leaf, [0.10] * len(ct))
-    apex = spine(1.0)
-    _add_leaf(mesh, (apex[0], apex[1], g + H - 0.40), (0.0, 0.0, 1.0),
-              0.40, 0.30, 0.75, 1.0, m_leaf)
-    _add_leaf(mesh, (apex[0] + 0.06, apex[1], g + H - 0.36),
-              (0.35, 0.20, 0.90), 0.38, 0.30, 0.70, 1.0, m_leaf)
+    cv, cf, ct = _add_blob(rng, c, 0.55 * R, (x, y), nlon=9, nlat=5,
+                           noise=0.30)
+    mesh.add(cv, cf, m_leaf, [0.05] * len(ct))
+    for (tx_, ty_, tz_) in tips:
+        for _ in range(50):
+            a = rng.uniform(0.0, 2.0 * math.pi)
+            rr = 0.11 * math.sqrt(rng.random())
+            bx = tx_ + rr * math.cos(a)
+            by = ty_ + rr * math.sin(a)
+            bz = tz_ + rng.uniform(-0.10, 0.12)
+            u = _unit((0.55 * (bx - x) + rng.uniform(-0.8, 0.8),
+                       0.55 * (by - y) + rng.uniform(-0.8, 0.8),
+                       rng.uniform(-0.7, 0.5)))
+            _add_leaf(mesh, (bx, by, bz), u, rng.uniform(0.13, 0.20),
+                      0.30, 0.30, 0.85, m_leaf)
+    z_top = g + H - 0.24
+    for _ in range(10):
+        a = rng.uniform(0.0, 2.0 * math.pi)
+        dx, dy = math.cos(a), math.sin(a)
+        _add_leaf(mesh, (c[0] + dx * 0.35 * R, c[1] + dy * 0.35 * R,
+                         z_top),
+                  _unit((dx * 0.45, dy * 0.45, 0.89)), 0.26, 0.34,
+                  0.55, 1.0, m_leaf)
 
 
 def _add_conifer(mesh, rng, site, rec, m_bark, m_leaf):
     x, y, g, H = rec['x'], rec['y'], rec['g'], rec['H']
     cr = rec['cr']
-    Ht = 0.82 * H      # the trunk stops inside the cone
-    _add_trunk(mesh, rng, site, rec, m_bark, n=6)
+    Ht = 0.94 * H      # the trunk ends in a thin point inside the top tuft
+    _add_trunk(mesh, rng, site, rec, m_bark, n=6, top_r=0.008)
     spine = _spine_factory(rec, Ht)
-    # a narrow cone: 7 to 12 tiers of drooping branch stubs, each tier a
-    # ragged skirt of pointed needle fans that overlap the tier below
+    # a narrow cone: 7 to 12 tiers; every tier is a closed drooping
+    # whorl band (a revolved ragged skirt) whose top overlaps the tier
+    # above and whose rim hangs over the tier below, so the cone reads as
+    # one closed mass and the trunk shows only below the lowest tier
     Rmax = 0.85 * cr
     n_t = rec['n_br']
-    z0, z1 = 0.32 * H, 0.88 * H
+    z0, z1 = 0.36 * H, 0.88 * H
     sc = min(1.2, max(0.7, H / 3.0))
+    sides = 13
     for k in range(n_t):
         f = k / max(1, n_t - 1)
         zk = g + z0 + (z1 - z0) * f + rng.uniform(-0.015, 0.015) * H
         taper = (1.0 - f) ** 0.85
-        rk = max(0.10, Rmax * taper * rng.uniform(0.85, 1.10))
-        a0 = rng.uniform(0.0, 2.0 * math.pi)
-        n_s = rng.randint(5, 6)
+        rk = max(0.12, 0.78 * Rmax * taper * rng.uniform(0.85, 1.10))
         c = spine((zk - g) / Ht)
-        droop = rk * 0.30 + 0.05
+        droop = 0.18 + 0.32 * rk
+        # ragged skirt profile in (radius, height) around the tier centre;
+        # every side pulls in and out and drops by its own amount so the
+        # rim is a ragged leafy edge, not a smooth plate; the top slopes
+        # steeply down so no flat shelf catches the light
+        jit = [rng.uniform(-0.16, 0.16) for _ in range(sides)]
+        djt = [rng.uniform(-0.35, 0.35) for _ in range(sides)]
+        prof = ((0.04, 0.12),
+                (0.55 * rk, -0.14),
+                (rk, -0.55 * droop),
+                (rk * 0.78, -0.95 * droop),
+                (0.04, -0.60 * droop))
+        ptone = (0.14, 0.11, 0.10, 0.05, 0.08)
+        verts = []
+        faces = []
+        tones = []
+        a0 = rng.uniform(0.0, 2.0 * math.pi)
+        for j in range(sides):
+            a = a0 + 2.0 * math.pi * j / sides
+            ca, sa = math.cos(a), math.sin(a)
+            for pi, (pr, pz) in enumerate(prof):
+                if pi == 2:
+                    pr = pr * (1.0 + jit[j])
+                    pz = pz * (1.0 + djt[j])
+                elif pi == 3:
+                    pr = pr * (1.0 + jit[j])
+                    pz = pz * (1.0 + 0.6 * djt[j])
+                else:
+                    pr = pr * (1.0 + 0.3 * jit[j])
+                verts.append((c[0] + pr * ca, c[1] + pr * sa, zk + pz))
+                tones.append(_clamp01(ptone[pi] + 0.18 * f))
+        for j in range(sides):
+            j2 = (j + 1) % sides
+            for pi in range(len(prof)):
+                pi2 = (pi + 1) % len(prof)
+                faces.append((j * len(prof) + pi, j2 * len(prof) + pi,
+                              j2 * len(prof) + pi2, j * len(prof) + pi2))
+        mesh.add(verts, faces, m_leaf, tones)
+        # branch stubs inside the band and needle spikes on its rim
+        a0 = rng.uniform(0.0, 2.0 * math.pi)
+        n_s = rng.randint(6, 7)
         for j in range(n_s):
             a = a0 + 2.0 * math.pi * j / n_s + rng.uniform(-0.30, 0.30)
             dx, dy = math.cos(a), math.sin(a)
             p0 = (c[0] - dx * 0.03, c[1] - dy * 0.03, zk)
             p1 = (c[0] + dx * 0.55 * rk, c[1] + dy * 0.55 * rk,
-                  zk - 0.22 * droop)
+                  zk - 0.50 * droop)
             p2 = (c[0] + dx * rk, c[1] + dy * rk, zk - droop)
             _add_tube_to(mesh, rng, [p0, p1, p2],
-                         [0.026 * sc, 0.015 * sc, 0.007 * sc], 4, m_bark)
-            # needle fans: a ragged skirt of pointed needles along the
-            # stub, mixed up- and down-tilted, long enough to overlap the
-            # tier below
-            n_need = rng.randint(16, 20)
+                         [0.022 * sc, 0.013 * sc, 0.006 * sc], 4, m_bark)
+            n_need = rng.randint(20, 26) + 8
             for q in range(n_need):
-                s = (q + rng.uniform(0.0, 1.0)) / n_need
-                bx = p0[0] + (p2[0] - p0[0]) * s + rng.uniform(-0.02, 0.02)
-                by = p0[1] + (p2[1] - p0[1]) * s + rng.uniform(-0.02, 0.02)
+                if q < 8:      # ring on the whorl top breaks the flat shelf
+                    s = 0.55 + 0.35 * rng.random()
+                else:
+                    s = 0.70 + 0.35 * (q - 8 + rng.uniform(0.0, 1.0)) \
+                        / (n_need - 8)
+                bx = p0[0] + (p2[0] - p0[0]) * s + rng.uniform(-0.015, 0.015)
+                by = p0[1] + (p2[1] - p0[1]) * s + rng.uniform(-0.015, 0.015)
                 bz = p0[2] + (p2[2] - p0[2]) * s + rng.uniform(-0.01, 0.01)
-                up = 0.50 if rng.random() < 0.35 else -0.90
-                axd = _unit((dx * 0.9 + rng.uniform(-0.4, 0.4),
-                             dy * 0.9 + rng.uniform(-0.4, 0.4),
-                             up + rng.uniform(-0.20, 0.20)))
-                size = rng.uniform(0.18, 0.28) * (0.60 + 0.40 * (1.0 - f))
+                if q < 8 or bz < g + 0.55:
+                    # needles low on the cone point up, so nothing dips
+                    # into the 25 cm meadow band around the origin
+                    zz = rng.uniform(0.45, 0.90)
+                elif rng.random() < 0.30:
+                    zz = rng.uniform(0.30, 0.65)
+                else:
+                    zz = -rng.uniform(0.35, 0.80)
+                axd = _unit((dx * 0.85 + rng.uniform(-0.35, 0.35),
+                             dy * 0.85 + rng.uniform(-0.35, 0.35),
+                             zz + rng.uniform(-0.15, 0.15)))
+                size = rng.uniform(0.17, 0.25) * (0.75 + 0.25 * (1.0 - f))
                 t = _clamp01(0.20 + 0.45 * (1.0 - f) + 0.25 * s
                              + rng.uniform(-0.06, 0.06))
-                _add_leaf(mesh, (bx, by, bz), axd, size, 0.22,
-                          t * 0.75, min(1.0, t + 0.30), m_leaf)
-    # the pointed top: a few needles around the apex and a leader whose
-    # tip lands exactly on H
-    apex = spine(1.0)
-    for _ in range(5):
+                _add_spike(mesh, (bx, by, bz), axd, size,
+                           rng.uniform(0.024, 0.034),
+                           t * 0.75, min(1.0, t + 0.30), m_leaf)
+    # the topmost tuft: short needles fanning up and out around the trunk
+    # tip, so the thin point ends inside leaves and nothing hangs over it
+    # a leader needle straight up from the tuft base lands the mesh
+    # height exactly on the planned H, the rest of the tuft around it
+    ctop = spine((0.90 * H - g) / Ht)
+    _add_leaf(mesh, (ctop[0], ctop[1], g + 0.90 * H), (0.0, 0.0, 1.0),
+              0.10 * H + 0.02, 0.14, 0.50, 1.0, m_leaf)
+    for _ in range(12):
         a = rng.uniform(0.0, 2.0 * math.pi)
         dx, dy = math.cos(a), math.sin(a)
-        _add_leaf(mesh, (apex[0] + dx * 0.03, apex[1] + dy * 0.03,
-                         g + H - 0.16),
-                  _unit((dx * 0.5, dy * 0.5, 0.9)), 0.13, 0.20,
-                  0.45, 0.85, m_leaf)
-    _add_leaf(mesh, (apex[0], apex[1], g + H - 0.14), (0.0, 0.0, 1.0),
-              0.14, 0.26, 0.50, 1.0, m_leaf)
+        zz = g + rng.uniform(0.88, 0.93) * H
+        c = spine((zz - g) / Ht)
+        r0 = 0.02 + rng.uniform(0.0, 0.03)
+        _add_leaf(mesh, (c[0] + dx * r0, c[1] + dy * r0, zz),
+                  _unit((dx * 0.55, dy * 0.55, rng.uniform(0.80, 1.0))),
+                  rng.uniform(0.14, 0.20), 0.14, 0.45, 0.85, m_leaf)
 
 
 def _add_bush(mesh, rng, rec, m_leaf):

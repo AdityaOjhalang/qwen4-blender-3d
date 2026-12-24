@@ -1,11 +1,11 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 9 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 10 of 16 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only three of nine accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only three of ten accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
 The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
@@ -51,12 +51,13 @@ Rules that changed on the way:
 | 1.5 Skeleton and weights | Pass on the first try | 1 | 14 | 321 of 321 |
 | 1.6 Idle, walk and wave | Pass after 1 fix | 2 | 54 | 120 of 120 |
 | 1.7 Island terrain, rocks, water | Pass after 1 fix, with one `TIME` stop | 2 | 118 | 180 of 180 |
-| 1.8a Trees and plants | tries 1 and 2 failed on looks, last fix running | 2 | 50 | 482 of 482 |
-| 1.8b to 1.11 | not started | | | |
+| 1.8a Trees and plants | Pass after 2 fixes | 3 | 82 | all |
+| 1.8b Little house | running | | | |
+| 1.9 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 3 | 6 | 1 |
+| 3 | 7 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -111,6 +112,14 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 ![Trees and plants after the first fix](docs/19-plants-fix1.png)
 
 *The same view after fix 1. Real leaves, fir shapes and varied grass. Still wrong: tufts float above the tree tops, the trunks end in a stump, and the crowns are hollow. All number checks passed, so only looking at the picture showed this.*
+
+![Trees and plants, accepted version](docs/20-plants-final.png)
+
+*Accepted after fix 2. Full crowns, no floating parts. Close up, the firs still show flat plates between the needles.*
+
+![The whole island with plants](docs/21-island-with-plants.png)
+
+*The whole island. From this distance the trees look good.*
 
 ![First robot, front and back](docs/05-robot-try1.png)
 
