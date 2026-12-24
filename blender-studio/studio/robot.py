@@ -122,6 +122,93 @@ def _quat_z(d):
     return Vector(d).to_track_quat('Z', 'Y')
 
 
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _loft(name, stations, exponent, segments=24):
+    """Closed loft through horizontal superellipse cross sections.
+
+    ``stations`` runs bottom to top as (z, yc, half_width, half_depth); the
+    outline at each station is the superellipse
+    ``x = w * sign(c) * |c|**(2/n)``, ``y = yc + d * sign(s) * |s|**(2/n)``
+    with ``c = cos t``, ``s = sin t``.  Flat caps close the two ends."""
+    exp = 2.0 / exponent
+    verts = []
+    faces = []
+    rings = []
+    for (z, yc, w, d) in stations:
+        ring = []
+        for k in range(segments):
+            t = 2.0 * math.pi * k / segments
+            c = math.cos(t)
+            s = math.sin(t)
+            x = w * math.copysign(abs(c) ** exp, c)
+            y = yc + d * math.copysign(abs(s) ** exp, s)
+            ring.append(len(verts))
+            verts.append((x, y, z))
+        rings.append(ring)
+    for k in range(len(rings) - 1):
+        e0, e1 = rings[k], rings[k + 1]
+        for i in range(segments):
+            faces.append((e0[i], e0[(i + 1) % segments],
+                          e1[(i + 1) % segments], e1[i]))
+    faces.append(tuple(reversed(rings[0])))
+    faces.append(tuple(rings[-1]))
+    return geo._finalize(name, verts, faces)
+
+
+def _patch(name, surf, u0, u1, v0, v1, nu, nv, off_in, off_out, ref):
+    """Closed shell patch of a parametric surface ``surf(u, v) -> (x, y, z)``
+    over ``u in [u0, u1]``, ``v in [v0, v1]`` (nu x nv grid).  The outer
+    layer sits ``off_out`` metres along the surface normal, the inner layer
+    ``off_in`` (negative reaches into the body it hugs); a rim band closes
+    the boundary.  ``ref`` is a function orienting the normal: it is flipped
+    when it disagrees with ``ref(point)``."""
+    eps = 1e-4
+    verts = []
+    faces = []
+    idx_out = [[0] * nu for _ in range(nv)]
+    idx_in = [[0] * nu for _ in range(nv)]
+    for j in range(nv):
+        v = v0 + (v1 - v0) * j / (nv - 1)
+        for i in range(nu):
+            u = u0 + (u1 - u0) * i / (nu - 1)
+            p = surf(u, v)
+            du = _sub(surf(u + eps, v), surf(u - eps, v))
+            dv = _sub(surf(u, v + eps), surf(u, v - eps))
+            n = _normv(_cross(du, dv))
+            if _dot(n, ref(p)) < 0.0:
+                n = _scale(n, -1.0)
+            idx_out[j][i] = len(verts)
+            verts.append(_add(p, _scale(n, off_out)))
+            idx_in[j][i] = len(verts)
+            verts.append(_add(p, _scale(n, off_in)))
+    for j in range(nv - 1):
+        for i in range(nu - 1):
+            faces.append((idx_out[j][i], idx_out[j][i + 1],
+                          idx_out[j + 1][i + 1], idx_out[j + 1][i]))
+            faces.append((idx_in[j][i], idx_in[j + 1][i],
+                          idx_in[j + 1][i + 1], idx_in[j][i + 1]))
+    # rim band around the boundary loop
+    bnd = [(0, i) for i in range(nu - 1)]
+    bnd += [(j, nu - 1) for j in range(nv - 1)]
+    bnd += [(nv - 1, i) for i in range(nu - 1, 0, -1)]
+    bnd += [(j, 0) for j in range(nv - 1, 0, -1)]
+    for k in range(len(bnd)):
+        j0, i0 = bnd[k]
+        j1, i1 = bnd[(k + 1) % len(bnd)]
+        faces.append((idx_out[j0][i0], idx_out[j1][i1],
+                      idx_in[j1][i1], idx_in[j0][i0]))
+    return geo._finalize(name, verts, faces)
+
+
 class _B:
     """Part builder: every call makes one geo object, tags it with its
     segment and material, places it and appends it to the part list."""
@@ -145,26 +232,66 @@ class _B:
 # body
 # --------------------------------------------------------------------------
 
+# the torso: loft stations (z, y centre, half width, half depth) from the
+# waist up to the collar.  The shoulders are about 1.5 times the waist and
+# the whole chest bows a little forward (-Y) with rounded sections.
+_TORSO = [(1.170, 0.004, 0.145, 0.104),
+          (1.240, 0.003, 0.144, 0.103),
+          (1.310, -0.004, 0.166, 0.113),
+          (1.380, -0.010, 0.192, 0.123),
+          (1.440, -0.011, 0.213, 0.129),
+          (1.475, -0.011, 0.180, 0.118)]
+_TORSO_N = 3.2
+
+
+def _torso_at(z):
+    """Interpolated (yc, w, d) of the torso surface at height z, clamped to
+    the first and last station."""
+    st = _TORSO
+    if z <= st[0][0]:
+        return st[0][1], st[0][2], st[0][3]
+    if z >= st[-1][0]:
+        return st[-1][1], st[-1][2], st[-1][3]
+    for i in range(len(st) - 1):
+        z0, yc0, w0, d0 = st[i]
+        z1, yc1, w1, d1 = st[i + 1]
+        if z0 <= z <= z1:
+            f = (z - z0) / (z1 - z0)
+            return (yc0 + f * (yc1 - yc0), w0 + f * (w1 - w0),
+                    d0 + f * (d1 - d0))
+
+
+def _torso_front(u, v):
+    """Point of the torso front surface at (x, z) = (u, v)."""
+    yc, w, d = _torso_at(v)
+    t = min(0.999, abs(u) / w)
+    y = yc - d * (1.0 - t ** _TORSO_N) ** (1.0 / _TORSO_N)
+    return (u, y, v)
+
+
+def _front_ref(pt):
+    return (0.0, -1.0, 0.0)
+
+
 def _build_body(B, p, joints, mirror):
     """Hips, spine, chest, neck and head; ``mirror`` maps (x, y, z) to the
     mirrored side (identity for the left side, x -> -x for the right)."""
     glow = p['glow']
 
-    # ---- hips: pelvis block, a narrower crotch piece under it, belt, hip
-    #      balls, hazard panel and a cable per side that starts inside the
-    #      pelvis and ends inside the hip ball (both ends attached)
-    pelvis_outline = [(-0.135, 0.10), (0.135, 0.10), (0.15, 0.03),
-                      (0.15, -0.055), (0.10, -0.10), (-0.10, -0.10),
-                      (-0.15, -0.055), (-0.15, 0.03)]
-    pelvis = geo.extrude_polygon("pelvis", pelvis_outline, 0.15, bevel=0.012)
-    B.add(pelvis, 'hips', 'main', loc=(0, 0, 0.94))
-    crotch_outline = [(-0.095, 0.085), (0.095, 0.085), (0.105, 0.02),
-                      (0.075, -0.075), (-0.075, -0.075), (-0.105, 0.02)]
-    crotch = geo.extrude_polygon("crotch", crotch_outline, 0.075, bevel=0.012)
-    B.add(crotch, 'hips', 'dark', loc=(0, 0, 0.875))
-    belt = geo.torus("belt", 0.150, 0.024, major_segments=40,
+    # ---- hips: a pelvis bowl that narrows down between the legs (a rounded
+    #      V), belt, hip balls at the sides, hazard panel and a cable per
+    #      side that starts inside the pelvis and ends inside the hip ball
+    pelvis = _loft("pelvis", [(0.990, 0.000, 0.150, 0.108),
+                              (0.955, 0.002, 0.147, 0.106),
+                              (0.920, 0.004, 0.130, 0.098),
+                              (0.885, 0.004, 0.105, 0.085),
+                              (0.855, 0.002, 0.072, 0.065),
+                              (0.835, 0.000, 0.048, 0.050)], 3.0,
+                   segments=28)
+    B.add(pelvis, 'hips', 'main')
+    belt = geo.torus("belt", 0.150, 0.022, major_segments=40,
                      minor_segments=12)
-    B.add(belt, 'hips', 'dark', loc=(0, 0.005, 1.005))
+    B.add(belt, 'hips', 'dark', loc=(0, 0.002, 0.988), scale=(1.0, 0.74, 1.0))
     for s in (-1, 1):
         ball = geo.capsule("hip_ball", 0.058, 0.116, segments=16, rings=6)
         B.add(ball, 'hips', 'dark', loc=mirror((s * 0.095, 0.0, 0.865)))
@@ -173,9 +300,9 @@ def _build_body(B, p, joints, mirror):
     # hip cable: a socket boss on the pelvis side and one on the front of
     # the hip ball; the cable curves between the two boss centres
     for s in (-1, 1):
-        p1 = mirror((s * 0.140, -0.050, 0.940))
-        p2 = mirror((s * 0.140, -0.075, 0.910))
-        p3 = mirror((s * 0.100, -0.055, 0.870))
+        p1 = mirror((s * 0.135, -0.035, 0.945))
+        p2 = mirror((s * 0.142, -0.062, 0.912))
+        p3 = mirror((s * 0.118, -0.052, 0.876))
         boss1 = geo.cylinder("cable_socket", 0.014, 0.030, segments=12)
         B.add(boss1, 'hips', 'dark', loc=p1,
               rot=_align_z(_normv(_sub(p2, p1))))
@@ -186,7 +313,7 @@ def _build_body(B, p, joints, mirror):
     # bolts on the pelvis front corners
     for s in (-1, 1):
         bolt = geo.cylinder("pelvis_bolt", 0.008, 0.010, segments=6)
-        B.add(bolt, 'hips', 'bare', loc=mirror((s * 0.115, -0.093, 0.965)),
+        B.add(bolt, 'hips', 'bare', loc=mirror((s * 0.100, -0.090, 0.965)),
               rot=(math.radians(90), 0, 0))
 
     # ---- spine: narrow waist column
@@ -196,44 +323,27 @@ def _build_body(B, p, joints, mirror):
                       segments=24)
     B.add(waist, 'spine', 'dark')
 
-    # ---- chest: tapered core, a wider shoulder yoke over it, a collar ring
-    #      at the neck, separate sloped front plates with gaps around the
-    #      chest light, shoulders, backpack, vents and one arm cable per
-    #      side running between two sockets on the chest
-    # two stacked sections: the lower one narrower, so the torso tapers
-    # wider towards the shoulders
-    chest_outline = [(-0.16, 0.095), (0.16, 0.095), (0.185, 0.02),
-                     (0.125, -0.115), (-0.125, -0.115), (-0.185, 0.02)]
-    chest = geo.extrude_polygon("chest", chest_outline, 0.13, bevel=0.012)
-    B.add(chest, 'chest', 'main', loc=(0, 0, 1.365))
-    waist_outline = [(x * 0.88, y * 0.94) for (x, y) in chest_outline]
-    chest_low = geo.extrude_polygon("chest_low", waist_outline, 0.14,
-                                    bevel=0.012)
-    B.add(chest_low, 'chest', 'main', loc=(0, 0, 1.24))
-    yoke_outline = [(-0.215, 0.045), (0.215, 0.045), (0.15, -0.115),
-                    (-0.15, -0.115)]
-    yoke = geo.extrude_polygon("yoke", yoke_outline, 0.085, bevel=0.015)
-    B.add(yoke, 'chest', 'dark', loc=(0, 0, 1.4425))
+    # ---- chest: one shaped torso lofted through superellipse sections
+    #      (wider at the shoulders than at the waist, rounded and slightly
+    #      forward at the chest, big edges throughout), a collar ring at
+    #      the neck, two mirrored chest plates that follow the torso shape
+    #      with a thin gap and a glowing strip between them, shoulders,
+    #      backpack, vents and one arm cable per side
+    torso = _loft("torso", _TORSO, _TORSO_N, segments=28)
+    B.add(torso, 'chest', 'main')
     collar = geo.torus("collar", 0.058, 0.014, major_segments=24,
                        minor_segments=8)
     B.add(collar, 'chest', 'dark', loc=(0, 0, 1.487))
-    # glowing chest light in its ring, seated between the two front plates
-    light = geo.cylinder("chest_light", 0.032, 0.028, segments=20,
-                         bevel=0.006)
-    B.add(light, 'chest', 'glow', loc=(0, -0.118, 1.33),
-          rot=(math.radians(90), 0, 0))
-    ring = geo.torus("light_ring", 0.040, 0.009, major_segments=24,
-                     minor_segments=8)
-    B.add(ring, 'chest', 'dark', loc=(0, -0.122, 1.33),
-          rot=(math.radians(90), 0, 0))
-    # separate front plates, angled a little in plan, stacked with a gap
-    # between them and clear of the light ring
+    # two mirrored chest plates as curved panels on the torso front, with
+    # a thin gap between them and a glow strip seated in that gap
     for s in (-1, 1):
-        for pz, py in ((1.365, -0.128), (1.2625, -0.122)):
-            plate = geo.rounded_box("chest_plate", (0.105, 0.032, 0.085),
-                                    0.012)
-            B.add(plate, 'chest', 'main', loc=(s * 0.108, py, pz),
-                  rot=(math.radians(5), 0, math.radians(-6 * s)))
+        plate = _patch("chest_plate", _torso_front,
+                       s * 0.014, s * 0.092, 1.275, 1.415,
+                       9, 7, -0.004, 0.010, _front_ref)
+        B.add(plate, 'chest', 'main')
+    strip = _patch("chest_strip", _torso_front, -0.006, 0.006,
+                   1.285, 1.405, 5, 7, -0.004, 0.006, _front_ref)
+    B.add(strip, 'chest', 'glow')
     # shoulder joints: balls on the chest, plates above them
     for s in (-1, 1):
         ball = geo.capsule("shoulder_ball", 0.062, 0.124, segments=20,
@@ -256,19 +366,19 @@ def _build_body(B, p, joints, mirror):
         for i in range(2):
             vent = geo.rounded_box("chest_vent", (0.022, 0.055, 0.016), 0.005)
             B.add(vent, 'chest', 'dark',
-                  loc=mirror((s * 0.168, -0.01, 1.235 + i * 0.035)),
+                  loc=mirror((s * 0.146, -0.01, 1.235 + i * 0.035)),
                   rot=(0, math.radians(12 * s), 0))
         # arm cable: socket boss on the chest side, socket boss on the
         # shoulder ball, cable bowing between them, both ends inside the
         # bosses
         boss1 = geo.cylinder("cable_socket", 0.016, 0.034, segments=12)
-        B.add(boss1, 'chest', 'dark', loc=mirror((s * 0.142, -0.045, 1.245)),
+        B.add(boss1, 'chest', 'dark', loc=mirror((s * 0.140, -0.042, 1.240)),
               rot=(0, math.radians(90), 0))
         boss2 = geo.cylinder("cable_socket", 0.014, 0.030, segments=12)
         B.add(boss2, 'chest', 'dark', loc=mirror((s * 0.190, -0.040, 1.365)),
               rot=(0, math.radians(90), 0))
-        pts = [mirror((s * 0.142, -0.045, 1.245)),
-               mirror((s * 0.178, -0.080, 1.295)),
+        pts = [mirror((s * 0.140, -0.042, 1.240)),
+               mirror((s * 0.172, -0.075, 1.300)),
                mirror((s * 0.190, -0.040, 1.365))]
         cable = geo.tube("arm_cable", pts, 0.010, sides=8)
         B.add(cable, 'chest', 'rubber')
@@ -343,48 +453,73 @@ def _build_body(B, p, joints, mirror):
         t = (z - zc) / hbz
         return Rs * math.sqrt(max(0.0, 1.0 - t * t))
 
-    # visor band: a closed ring profile hugging the skull from z0 to z1,
-    # scaled in y exactly like the skull so it wraps the curved face
-    z0, z1 = 1.635, 1.715
-    band = []
-    for k in range(6):
-        z = z0 + (z1 - z0) * k / 5.0
-        band.append((skull_r(z) + 0.006, z - 1.655))
-    for k in range(5, -1, -1):
-        z = z0 + (z1 - z0) * k / 5.0
-        band.append((skull_r(z) - 0.012, z - 1.655))
-    band.append(band[0])
-    visor = geo.lathe("visor", band, segments=40)
-    B.add(visor, 'head', 'visor', loc=(0, 0, 1.655), scale=(1.0, 0.85, 1.0))
-    # frame rings above and below the band
-    for zf in (z0 + 0.004, z1 - 0.004):
-        fr = geo.torus("visor_frame", skull_r(zf) + 0.004, 0.005,
-                       major_segments=40, minor_segments=8)
-        B.add(fr, 'head', 'dark', loc=(0, 0, zf), scale=(1.0, 0.85, 1.0))
-    # glowing eyes seated on the band, pointing out of the face
-    z_eye = 1.675
-    rc = skull_r(z_eye) + 0.002
+    # visor: one large panel on the FRONT only, about 60 % of the head wide
+    # and 40 % tall, hugging the skull curve and ending in rounded corners
+    # before the ears; a slightly larger dark patch just behind it reads as
+    # a thin frame the visor is set into
+    vz_half = 0.40 * hbz
+    phi_max = math.asin(0.60)
+
+    def corner_f(t):
+        """1 across the middle of the visor, rounded corners over the
+        outer 45 % of its height."""
+        c = 0.55
+        a = abs(t)
+        if a <= c:
+            return 1.0
+        q = (a - c) / (1.0 - c)
+        return max(0.15, math.sqrt(max(0.0, 1.0 - q * q)))
+
+    def head_patch(kw, kh):
+        def surf(s, t):
+            z = zc + t * vz_half * kh
+            r = skull_r(z)
+            phi = s * phi_max * kw * corner_f(t)
+            return (r * math.sin(phi), -0.85 * r * math.cos(phi), z)
+        return surf
+
+    def radial(pt):
+        return (pt[0], pt[1], 0.0)
+
+    frame = _patch("visor_frame", head_patch(1.14, 1.14), -1.0, 1.0,
+                   -1.0, 1.0, 13, 9, -0.014, 0.003, radial)
+    B.add(frame, 'head', 'dark')
+    visor = _patch("visor", head_patch(1.0, 1.0), -1.0, 1.0,
+                   -1.0, 1.0, 13, 9, -0.006, 0.0095, radial)
+    B.add(visor, 'head', 'visor')
+    # eyes: two bigger oval lights, symmetric, clearly on the visor
+    z_eye = zc + 0.05 * hbz
+    phi_e = math.radians(21.0)
+    r_e = skull_r(z_eye) + 0.004
     for s in (-1, 1):
-        ea = math.radians(270.0 + s * 26.0)
-        d = (math.cos(ea), 0.85 * math.sin(ea), 0.0)
-        eye = geo.capsule("eye", 0.019, 0.040, segments=12, rings=5)
+        eye = geo.capsule("eye", 0.026, 0.052, segments=16, rings=7)
         B.add(eye, 'head', 'glow',
-              loc=(rc * math.cos(ea), 0.85 * rc * math.sin(ea), z_eye),
-              rot=_align_z(_normv(d)))
-    # head lamp: housing plus glowing lens, tilted down-forward
+              loc=(s * r_e * math.sin(phi_e),
+                   -0.85 * r_e * math.cos(phi_e) - 0.003,
+                   z_eye),
+              scale=(1.0, 0.55, 0.85))
+    # head lamp: housing plus glowing lens, tilted down-forward, above the
+    # visor frame
+    lamp_z = 1.775
     lamp_dir = _normv((0, -0.55, 0.835))
     lamp_q = _quat_z(lamp_dir)
     housing = geo.cylinder("lamp_housing", 0.030, 0.05, segments=14,
                            bevel=0.006)
-    B.add(housing, 'head', 'dark', loc=(0, -0.078, 1.762), rot=lamp_q.to_euler())
+    B.add(housing, 'head', 'dark', loc=(0, -0.078, lamp_z),
+          rot=lamp_q.to_euler())
     lens = geo.cylinder("lamp_lens", 0.022, 0.014, segments=14, bevel=0.004)
-    lens_loc = _add((0, -0.078, 1.762), _scale(lamp_dir, 0.026))
+    lens_loc = _add((0, -0.078, lamp_z), _scale(lamp_dir, 0.026))
     B.add(lens, 'head', 'glow', loc=lens_loc, rot=lamp_q.to_euler())
-    # ear pods, below the visor band, at the back side of the head
+    # ear pods at the middle of the sides, at the height of the visor
     for s in (-1, 1):
-        pod = geo.cylinder("ear_pod", 0.032, 0.028, segments=18, bevel=0.006)
-        B.add(pod, 'head', 'dark', loc=mirror((s * 0.140, 0.03, 1.60)),
+        pod = geo.cylinder("ear_pod", 0.034, 0.032, segments=18, bevel=0.008)
+        B.add(pod, 'head', 'dark',
+              loc=mirror((s * (skull_r(zc) - 0.004), 0.004, zc)),
               rot=(0, math.radians(90), 0))
+    # the back of the head stays smooth, with one small detail on it
+    back_vent = geo.rounded_box("head_back_vent", (0.08, 0.024, 0.05), 0.010)
+    B.add(back_vent, 'head', 'dark',
+          loc=(0, 0.85 * skull_r(1.615) - 0.005, 1.615))
     # antenna (seeded choice), reaching up to about 2.05
     if p['antenna'] == 0:             # single whip with a glowing tip
         pts = [(0.055, 0.075, 1.735), (0.075, 0.095, 1.88),
@@ -544,8 +679,11 @@ def _build_limb(B, p, joints, side):
     plate = geo.rounded_box("shin_plate", (0.080, 0.045, 0.100), 0.014)
     B.add(plate, 'shin' + sfx, 'main',
           loc=_add(knee, mirror((0.0, -0.060, -0.030))))
+    # the shin cuff is clearly wider than the shin everywhere inside its
+    # band (shin r <= 0.062 there, cuff r 0.070) and reaches down over the
+    # boot top, so the two meet in clean circles, never at a grazing angle
     cuff_c = _add(ankle, _scale(d_shin, 0.045))
-    cuff = geo.cylinder("shin_cuff", 0.060, 0.050, segments=20, bevel=0.006)
+    cuff = geo.cylinder("shin_cuff", 0.070, 0.090, segments=20, bevel=0.006)
     B.add(cuff, 'shin' + sfx, 'dark', loc=cuff_c, rot=_align_z(d_shin))
     for sz in (-1, 1):
         bolt = geo.cylinder("knee_bolt", 0.007, 0.009, segments=6)
@@ -553,46 +691,32 @@ def _build_limb(B, p, joints, side):
               loc=_add(knee, mirror((0.0, -0.082, sz * 0.018))),
               rot=(math.radians(90), 0, 0))
 
-    # boot: chunky, flat sole on z = 0, rounded toe cap, heel block,
-    # ankle opening and tread blocks around the sole
+    # boot: a lofted foot shape - rounded toe, sloped instep, heel and an
+    # ankle area - standing on a flat sole with its bottom on z = 0.  One
+    # clean accent toe cap, lower than the ankle, and a heel pad.  The
+    # shin cuff ends well above the boot top, so no jagged meeting edge.
     bl = p['boot_len']
-    y_toe, y_heel = -0.170 * bl / 0.255, 0.085
-    boot_outline = [(-0.062, y_heel), (-0.062, y_toe + 0.075),
-                    (-0.050, y_toe + 0.030), (-0.028, y_toe + 0.008),
-                    (0.0, y_toe),
-                    (0.028, y_toe + 0.008), (0.050, y_toe + 0.030),
-                    (0.062, y_toe + 0.075), (0.062, y_heel),
-                    (0.0, y_heel + 0.012)]
-    boot = geo.extrude_polygon("boot", boot_outline, 0.13, bevel=0.012)
-    B.add(boot, 'foot' + sfx, 'dark', loc=(ankle[0], ankle[1], 0.095))
-    sole_outline = [(x * 0.94, (y - 0.005) * 0.96) for (x, y) in boot_outline]
-    sole = geo.extrude_polygon("sole", sole_outline, 0.035)
-    B.add(sole, 'foot' + sfx, 'rubber', loc=(ankle[0], ankle[1], 0.0175))
-    toe = geo.rounded_box("toe_cap", (0.095, 0.055, 0.055), 0.020)
+    y_toe = -0.170 * bl / 0.255
+    ax, ay = ankle[0], ankle[1]
+    sole = _loft("sole", [(0.0, ay - 0.048, 0.064, 0.119),
+                          (0.035, ay - 0.046, 0.062, 0.116)], 3.0,
+                 segments=28)
+    B.add(sole, 'foot' + sfx, 'rubber', loc=(ax, 0, 0))
+    boot = _loft("boot", [(0.030, ay - 0.046, 0.061, 0.114),
+                          (0.055, ay - 0.040, 0.060, 0.106),
+                          (0.085, ay - 0.022, 0.056, 0.090),
+                          (0.115, ay - 0.006, 0.051, 0.072),
+                          (0.145, ay + 0.002, 0.046, 0.058),
+                          (0.162, ay + 0.002, 0.043, 0.052)], 3.0,
+                 segments=24)
+    B.add(boot, 'foot' + sfx, 'dark', loc=(ax, 0, 0))
+    toe = geo.capsule("toe_cap", 0.045, 0.090, segments=20, rings=8)
     B.add(toe, 'foot' + sfx, 'accent',
-          loc=(ankle[0], ankle[1] + y_toe + 0.028, 0.075))
-    heel = geo.rounded_box("heel", (0.090, 0.045, 0.060), 0.014)
-    B.add(heel, 'foot' + sfx, 'accent',
-          loc=(ankle[0], ankle[1] + y_heel - 0.010, 0.070))
+          loc=(ax, ay + y_toe + 0.048, 0.052), scale=(0.98, 1.0, 0.62))
+    heel = geo.rounded_box("heel_pad", (0.075, 0.032, 0.055), 0.012)
+    B.add(heel, 'foot' + sfx, 'dark', loc=(ax, ay + 0.068, 0.055))
     aball = geo.capsule("ankle_ball", 0.042, 0.084, segments=16, rings=6)
     B.add(aball, 'foot' + sfx, 'dark', loc=ankle)
-    opening = geo.torus("ankle_opening", 0.052, 0.014, major_segments=20,
-                        minor_segments=8)
-    B.add(opening, 'foot' + sfx, 'dark', loc=(ankle[0], ankle[1], 0.155))
-    # tread blocks around the sole: three per side, one at the toe, one at
-    # the heel, all seated in the sole rim
-    for sy in (-1, 1):
-        for i in range(3):
-            tread = geo.rounded_box("tread", (0.016, 0.040, 0.026), 0.005)
-            B.add(tread, 'foot' + sfx, 'rubber',
-                  loc=(ankle[0] + sy * 0.062,
-                       ankle[1] + y_toe + 0.055 + i * 0.070, 0.018))
-    tread = geo.rounded_box("tread", (0.055, 0.018, 0.026), 0.005)
-    B.add(tread, 'foot' + sfx, 'rubber',
-          loc=(ankle[0], ankle[1] + y_toe + 0.004, 0.018))
-    tread = geo.rounded_box("tread", (0.055, 0.018, 0.026), 0.005)
-    B.add(tread, 'foot' + sfx, 'rubber',
-          loc=(ankle[0], ankle[1] + y_heel - 0.002, 0.018))
 
 
 # --------------------------------------------------------------------------

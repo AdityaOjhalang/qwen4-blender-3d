@@ -1,14 +1,14 @@
 # How well does a free local model write 3D code?
 
 A test of Qwen4-35B-A3B, running on one gaming PC, on three hard 3D programming challenges.
-Status: **in progress**. 4 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
+Status: **in progress**. 5 of 15 tasks of challenge 1 are accepted, 1 has failed (Dec 24, 2026).
 
 ## Answer so far
 
-Qwen4 solves hard geometry problems correctly, but so far only one of four accepted tasks passed on the first try.
+Qwen4 solves hard geometry problems correctly, but so far only one of five accepted tasks passed on the first try.
 It is slow, sometimes sticks to a failing idea for too long, and its own tests miss bugs that a stricter check finds.
 
-It is too early to say anything about how good its models look: no robot or island exists yet.
+The robot looks better than typical programmer art, but only after two rounds of detailed criticism (judge's opinion: 6.5 out of 10).
 
 ## Setup
 
@@ -46,12 +46,13 @@ Rules that changed on the way:
 | 1.2a Mesh quality checker | Pass on the first try | 1 | 14 | 116 of 116 |
 | 1.3a Six robot materials | Pass after 2 fixes | 3 | 94 | 97 of 97 |
 | 1.3b Glowing lamp material | **Failed** after 2 fixes, too dim at the asked strength | 3 | with 1.3a | judged by render |
-| 1.4 Robot model | technical checks pass, looks not yet, fix 2 running | 2 | 45 | 289 of 289 |
-| 1.2b, 1.5 to 1.11 | not started | | | |
+| 1.4 Robot model | Pass after 2 fixes | 3 | 73 | 289 of 289, and judged by eye |
+| 1.2b Weight and animation checker | running | | | |
+| 1.5 to 1.11 | not started | | | |
 
 | Passed first try | Passed after fixes | Failed |
 |---|---|---|
-| 1 | 3 | 1 |
+| 1 | 4 | 1 |
 
 Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.md).
 
@@ -67,9 +68,17 @@ Every try is in [SCOREBOARD.md](SCOREBOARD.md). The plan is in [TASKS.md](TASKS.
 
 *Materials after 2 fixes: worn paint edges and diagonal stripes. The turquoise box should look like a lamp, and does not.*
 
+![Final robot, front and back](docs/07-robot-final.png)
+
+*The accepted robot, seed 0. Every part is made by code. Scene and lighting by the judge.*
+
+![Robot from seed 2](docs/08-robot-seed2.png)
+
+*Seed 2: another head, antennas and colours from the same code.*
+
 ![First robot, front and back](docs/05-robot-try1.png)
 
-*Robot, try 1, seed 0: 119 parts, 25,428 triangles, all from code. Good character and colours. The chest, hips and shins are still simple shapes. Scene and lighting by the judge.*
+*Robot, try 1, seed 0: 119 parts, 25,428 triangles, all from code. Good character and colours. The chest, hips and shins are still simple shapes. Scene and lighting by the judge. [Fix 1](docs/06-robot-fix1.png) improved the legs but turned the visor into a ring around the head.*
 
 ## What it did well
 
